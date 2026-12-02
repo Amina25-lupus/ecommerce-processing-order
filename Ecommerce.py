@@ -2,13 +2,7 @@
 
 # LEGB: Global scope
 DEFAULT_CURRENCY = "$"
-
-# INTERNAL ORDER TRACKING
-
-# Stores order information separately for each product dictionary.
 _ORDER_STATES = {}
-
-# Stores product information at the time an order is processed.
 _RESULT_DETAILS = {}
 
 
@@ -131,19 +125,24 @@ def merge_items(order):
 
 def is_valid_amount(value):
 
+    MAX_VALUE = 1_000_000_000
+
     if isinstance(value, bool):
         return False
 
     if not isinstance(value, (int, float)):
         return False
 
-    if value < 0:
+    if value < 0 or value > MAX_VALUE:
         return False
 
     if value != value or abs(value) == float("inf"):
         return False
 
-    return round(value, 2) == value
+    try:
+        return round(value, 2) == value
+    except (OverflowError, ValueError):
+        return False
 
 
 def check_product(product):
@@ -251,7 +250,6 @@ def validate_order(order, products):
             requested_quantities.get(product_id, 0) + quantity
         )
 
-    # Check every product ONCE (not once per item), then its combined stock
     for product_id, quantity in requested_quantities.items():
 
         problem = check_product(products[product_id])
@@ -267,15 +265,36 @@ def validate_order(order, products):
 # 4. CALCULATIONS
 def calculate_subtotal(order, products):
 
-    subtotal = sum(
-        products[item["product_id"]]["price"] * item["quantity"]
-        for item in order["items"]
-    )
+    subtotal = 0
 
-    return round(float(subtotal), 2)
+    for item in order["items"]:
+
+        price = products[item["product_id"]]["price"]
+        quantity = item["quantity"]
+
+        if not is_valid_amount(price):
+            raise ValueError("Invalid product price")
+
+        try:
+            line_total = price * quantity
+        except OverflowError:
+            raise ValueError("Order amount is too large")
+
+        if not is_valid_amount(line_total):
+            raise ValueError("Order amount is too large")
+
+        subtotal += line_total
+
+        if not is_valid_amount(subtotal):
+            raise ValueError("Subtotal is too large")
+
+    return round(subtotal, 2)
 
 
 def calculate_discount(subtotal):
+
+    if not is_valid_amount(subtotal):
+        raise ValueError("Invalid subtotal")
 
     if subtotal >= 1000:
         percentage = 15
@@ -298,6 +317,15 @@ def calculate_shipping(
     free_shipping_threshold=500,
     shipping_fee=20
 ):
+
+    if not is_valid_amount(subtotal):
+        raise ValueError("Invalid subtotal")
+
+    if not is_valid_amount(free_shipping_threshold):
+        raise ValueError("Invalid free shipping threshold")
+
+    if not is_valid_amount(shipping_fee):
+        raise ValueError("Invalid shipping fee")
 
     if not include_shipping:
         return 0.0
@@ -329,7 +357,6 @@ def process_order(order, products, **options):
 
     unknown_options = set(options) - allowed_options
 
-    # Create a consistent result structure
     result = {
         "order_id": "UNKNOWN",
         "customer": None,
@@ -342,7 +369,6 @@ def process_order(order, products, **options):
         "total": 0.0
     }
 
-    # Validate basic input before accessing order fields
     if not isinstance(order, dict):
         result["reason"] = "Invalid order format"
         return result
@@ -364,7 +390,6 @@ def process_order(order, products, **options):
     if valid_customer:
         result["customer"] = customer.strip()
 
-    # Validate options
     if unknown_options:
         result["reason"] = (
             "Unknown options: " + ", ".join(sorted(unknown_options))
@@ -395,12 +420,10 @@ def process_order(order, products, **options):
             result["reason"] = "processed_order_ids must be a set"
             return result
 
-    # Products must be a dictionary
     if not isinstance(products, dict) or not products:
         result["reason"] = "No products available"
         return result
 
-    # Get internal tracking information
     state = get_order_state(products)
 
     processed = state["processed"]
@@ -408,7 +431,6 @@ def process_order(order, products, **options):
 
     normalized_id = result["order_id"]
 
-    # Normalize IDs in the externally provided set
     external_ids = set()
 
     if processed_order_ids is not None:
@@ -419,27 +441,20 @@ def process_order(order, products, **options):
             if isinstance(value, str)
         }
 
-    # Reject an already-paid order
     if normalized_id in processed or normalized_id in external_ids:
 
         result["reason"] = "Order has already been processed"
         return result
 
-    # Determine whether this is an existing pending order
     previous_reservation = reservations.get(normalized_id)
 
-    # Validate the order
     is_valid, message = validate_order(order, products)
 
     if not is_valid:
         result["reason"] = message
         return result
 
-    # Combine duplicate product IDs
     requested_items = merge_items(order)
-
-    # Calculate existing reservations, excluding this order's
-    # own reservation when it is being paid later.
     reserved_stock = {}
 
     for reserved_order_id, reserved_items in reservations.items():
@@ -453,7 +468,6 @@ def process_order(order, products, **options):
                 reserved_stock.get(product_id, 0) + quantity
             )
 
-    # Check available stock after reservations
     for product_id, quantity in requested_items.items():
 
         available_stock = (
@@ -468,35 +482,73 @@ def process_order(order, products, **options):
             )
             return result
 
-    # Calculate money
-    subtotal = calculate_subtotal(order, products)
 
-    if not is_valid_amount(subtotal):
-        result["reason"] = "Invalid calculated subtotal"
-        return result
+    try:
+        subtotal = calculate_subtotal(order, products)
 
-    discount = (
+        if not is_valid_amount(subtotal):
+            raise ValueError("Invalid calculated subtotal")
+
+        discount = (
         calculate_discount(subtotal)
         if apply_discount
         else 0.0
     )
 
-    discount = round(float(discount), 2)
+        if not is_valid_amount(discount):
+            raise ValueError("Invalid calculated discount")
 
-    shipping = calculate_shipping(
+        shipping = calculate_shipping(
         subtotal,
         include_shipping,
         free_shipping_threshold,
         shipping_fee
     )
 
-    total = calculate_total(
+        if not is_valid_amount(shipping):
+            raise ValueError("Invalid calculated shipping")
+
+        total = calculate_total(
         subtotal,
         -discount,
         shipping
     )
 
-    total = round(float(total), 2)
+        if not is_valid_amount(total):
+            raise ValueError("Invalid calculated total")
+
+    except (ValueError, OverflowError):
+        result["reason"] = "Invalid or oversized monetary amount"
+        return result
+
+    # subtotal = calculate_subtotal(order, products)
+
+    # if not is_valid_amount(subtotal):
+    #     result["reason"] = "Invalid calculated subtotal"
+    #     return result
+
+    # discount = (
+    #     calculate_discount(subtotal)
+    #     if apply_discount
+    #     else 0.0
+    # )
+
+    # discount = round(float(discount), 2)
+
+    # shipping = calculate_shipping(
+    #     subtotal,
+    #     include_shipping,
+    #     free_shipping_threshold,
+    #     shipping_fee
+    # )
+
+    # total = calculate_total(
+    #     subtotal,
+    #     -discount,
+    #     shipping
+    # )
+
+    # total = round(float(total), 2)
 
     if not all(
         is_valid_amount(amount)
@@ -505,15 +557,12 @@ def process_order(order, products, **options):
         result["reason"] = "Invalid calculated amount"
         return result
 
-    # Save calculated information
     result["items"] = requested_items
-    result["subtotal"] = float(subtotal)
-    result["discount"] = float(discount)
-    result["shipping"] = float(shipping)
-    result["total"] = float(total)
+    result["subtotal"] = round(subtotal, 2)
+    result["discount"] = round(discount, 2)
+    result["shipping"] = round(shipping, 2)
+    result["total"] = round(total, 2)
 
-    # Save product details so reports still work if products
-    # are removed from the original product dictionary later.
     _RESULT_DETAILS[id(result)] = {
         "customer_valid": valid_customer,
         "products": {
@@ -525,7 +574,6 @@ def process_order(order, products, **options):
         }
     }
 
-    # Handle pending payment
     if order["payment_status"] == "pending":
 
         result["status"] = "pending"
@@ -536,18 +584,14 @@ def process_order(order, products, **options):
 
         return result
 
-    # Payment is successful
     if order["payment_status"] == "paid":
 
-        # Reduce actual stock
         for product_id, quantity in requested_items.items():
 
             products[product_id]["stock"] -= quantity
 
-        # Remove any previous reservation
         reservations.pop(normalized_id, None)
 
-        # Record processed order
         processed.add(normalized_id)
 
         if processed_order_ids is not None:
@@ -591,7 +635,6 @@ def generate_customer_report(processed_orders):
         reverse=True
     )
 
-    # Only accepted customers are included
     unique_customers = set()
 
     for order in processed_orders:
@@ -656,7 +699,6 @@ def generate_product_report(
             if product_id in snapshots:
                 product_details[product_id] = snapshots[product_id]
 
-            # Fall back to current product information
             elif product_id in products:
 
                 product_details[product_id] = {
@@ -675,7 +717,6 @@ def generate_product_report(
                     "category": "Unknown category"
                 }
 
-    # Product ranking
     ranking = sorted(
         units_sold.items(),
         key=lambda product: product[1],
@@ -694,7 +735,6 @@ def generate_product_report(
             if quantity == highest_quantity
         ]
 
-    # Case-insensitive categories
     category_map = {}
 
     for product_id in units_sold:
@@ -709,7 +749,6 @@ def generate_product_report(
 
     categories_sold = sorted(category_map.values())
 
-    # Low-stock products
     low_stock = sorted(
         [
             (product["name"], product["stock"])
@@ -762,7 +801,6 @@ def generate_sales_report(
             for order in rejected_orders
         ],
 
-        # Only PAID orders count as revenue
         "revenue": round(
             sum(order["total"] for order in paid_orders), 2
         ),
@@ -785,7 +823,7 @@ def generate_sales_report(
         "low_stock": product_report["low_stock"]
     }
 
-# 10. LEGB: CLOSURE EXAMPLE
+# 10. MONEY FORMATTER
 def make_money_formatter(symbol=None):
 
     if symbol is None:
@@ -804,7 +842,7 @@ def make_money_formatter(symbol=None):
 # 11. PRINT REPORT
 def print_report(report, money):
 
-    print("\n========== SALES REPORT ==========")
+    print("\n SALES REPORT ")
 
     print("Total orders:", report["total_orders"])
     print("Paid orders:", report["paid_orders"])
@@ -867,7 +905,7 @@ def main():
     processed_orders = []
     processed_order_ids = set()
 
-    print("========== ORDER PROCESSING ==========")
+    print(" ORDER PROCESSING ")
 
     for order in orders:
 
@@ -896,8 +934,7 @@ def main():
 
     print_report(report, money)
 
-    # Demonstrate configurable options
-    print("\n========== CUSTOM CONFIGURATION ==========")
+    print("\nCUSTOM CONFIGURATION ")
 
     fresh_products = get_starter_products()
 
@@ -910,7 +947,5 @@ def main():
 
     print("Custom order total:", money(custom_result["total"]))
 
-
-# Run only when this file is executed directly
 if __name__ == "__main__":
     main()
