@@ -88,6 +88,8 @@ def run_tests():
         print("PASS" if passed else "FAIL", "-", name)
     failed = [name for name, passed in results if not passed]
     print("\n" + str(len(results) - len(failed)) + " of " + str(len(results)) + " tests passed")
+    if failed:
+        raise SystemExit(1)
 
-
-run_tests()
+if __name__=='__main__':
+    run_tests()
