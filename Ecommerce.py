@@ -1,27 +1,34 @@
 # E-COMMERCE ORDER PROCESSING SYSTEM
-
-# LEGB: Global scope
+from datetime import datetime, timedelta
 DEFAULT_CURRENCY = "$"
-_ORDER_STATES = {}
-_RESULT_DETAILS = {}
 
 
-def get_order_state(products):
+"""pending orders reserve stock for 15 minutes, that cancel or expiry releases it, and that expired or cancelled IDs can't be reused."""
 
-    key = id(products)
+def create_order_state():
+    return {
+        "processed": set(),
+        "reservations": {},
+        "reservation_minutes": 15,
+        "expired": set(),
+        "cancelled": set(),
+    }
 
-    if (
-        key not in _ORDER_STATES
-        or _ORDER_STATES[key]["products"] is not products
-    ):
 
-        _ORDER_STATES[key] = {
-            "products": products,
-            "processed": set(),
-            "reservations": {}
-        }
+def cancel_order(order_id, order_state):
 
-    return _ORDER_STATES[key]
+    expire_reservations(order_state)
+
+    reservations = order_state["reservations"]
+
+    if order_id not in reservations:
+        return False
+
+    del reservations[order_id]
+
+    order_state.setdefault("cancelled", set()).add(order_id)
+
+    return True
 # 1. STARTER DATA
 def get_starter_products():
     """Return a fresh product dictionary."""
@@ -335,11 +342,110 @@ def calculate_shipping(
 
     return round(float(shipping_fee), 2)
 
+def expire_reservations(order_state):
+    current_time = datetime.now()
+
+    reservations = order_state["reservations"]
+
+    expired_orders = []
+
+    for order_id, reservation in reservations.items():
+
+        if current_time >= reservation["expires_at"]:
+            expired_orders.append(order_id)
+
+    for order_id in expired_orders:
+        del reservations[order_id]
+        order_state.setdefault("expired", set()).add(order_id)
+
+    return expired_orders
+
+def confirm_order(order_id, products, order_state, processed_order_ids=None):
+
+    # First, remove expired reservations.
+    expire_reservations(order_state)
+
+    reservations = order_state["reservations"]
+    processed = order_state["processed"]
+
+    # Check whether this order was already processed.
+    if order_id in processed:
+        return False
+
+    if processed_order_ids is not None:
+        if order_id in processed_order_ids:
+            return False
+
+    # Check whether an active reservation exists.
+    if order_id not in reservations:
+        return False
+
+    reservation = reservations[order_id]
+    reserved_items = reservation["items"]
+
+    # Verify that the products still exist and stock is sufficient.
+    for product_id, quantity in reserved_items.items():
+
+        if product_id not in products:
+            return False
+
+        if quantity > products[product_id]["stock"]:
+            return False
+
+    # Deduct actual stock.
+    for product_id, quantity in reserved_items.items():
+
+        products[product_id]["stock"] -= quantity
+
+    # Remove the reservation.
+    del reservations[order_id]
+
+    # Mark the order as processed.
+    processed.add(order_id)
+
+    if processed_order_ids is not None:
+        processed_order_ids.add(order_id)
+
+    return True
+
+def get_reserved_stock(order_state, exclude_order_id=None):
+
+    reserved_stock = {}
+
+    for order_id, reservation in order_state["reservations"].items():
+
+        if order_id == exclude_order_id:
+            continue
+
+        for product_id, quantity in reservation["items"].items():
+
+            reserved_stock[product_id] = (
+                reserved_stock.get(product_id, 0) + quantity
+            )
+
+    return reserved_stock
+
+def get_available_stock(product_id, products, order_state):
+
+    expire_reservations(order_state)
+
+    reserved_stock = get_reserved_stock(order_state)
+
+    actual_stock = products[product_id]["stock"]
+
+    reserved_quantity = reserved_stock.get(product_id, 0)
+
+    return actual_stock - reserved_quantity
+
 # 5. PROCESS ONE ORDER
-def process_order(order, products, **options):
+def process_order(order, products, order_state=None, **options):
 
     apply_discount = options.get("apply_discount", True)
     include_shipping = options.get("include_shipping", True)
+
+    if order_state is None:
+        order_state = create_order_state()
+
 
     free_shipping_threshold = options.get(
         "free_shipping_threshold", 500
@@ -366,7 +472,9 @@ def process_order(order, products, **options):
         "subtotal": 0.0,
         "discount": 0.0,
         "shipping": 0.0,
-        "total": 0.0
+        "total": 0.0,
+        "product_details": {},
+        "customer_valid" : False
     }
 
     if not isinstance(order, dict):
@@ -379,10 +487,13 @@ def process_order(order, products, **options):
     valid_order_id = (
         isinstance(order_id, str) and bool(order_id.strip())
     )
-
+    
     valid_customer = (
         isinstance(customer, str) and bool(customer.strip())
     )
+
+    result['customer_valid'] = valid_customer
+
 
     if valid_order_id:
         result["order_id"] = order_id.strip()
@@ -424,11 +535,19 @@ def process_order(order, products, **options):
         result["reason"] = "No products available"
         return result
 
-    state = get_order_state(products)
 
-    processed = state["processed"]
-    reservations = state["reservations"]
 
+    if (
+    not isinstance(order_state, dict)
+    or not isinstance(order_state.get("processed"), set)
+    or not isinstance(order_state.get("reservations"), dict)
+):
+        result["reason"] = "Invalid order state"
+        return result
+
+    processed = order_state["processed"]
+    reservations = order_state["reservations"]
+    expire_reservations(order_state)
     normalized_id = result["order_id"]
 
     external_ids = set()
@@ -446,7 +565,6 @@ def process_order(order, products, **options):
         result["reason"] = "Order has already been processed"
         return result
 
-    previous_reservation = reservations.get(normalized_id)
 
     is_valid, message = validate_order(order, products)
 
@@ -454,19 +572,26 @@ def process_order(order, products, **options):
         result["reason"] = message
         return result
 
+    if normalized_id in order_state.get("expired", set()):
+        result["reason"] = "Reservation expired. Place a new order"
+        return result
+
+    if normalized_id in order_state.get("cancelled", set()):
+        result["reason"] = "Order was cancelled"
+        return result
+    
     requested_items = merge_items(order)
-    reserved_stock = {}
 
-    for reserved_order_id, reserved_items in reservations.items():
-
-        if reserved_order_id == normalized_id:
-            continue
-
-        for product_id, quantity in reserved_items.items():
-
-            reserved_stock[product_id] = (
-                reserved_stock.get(product_id, 0) + quantity
-            )
+    existing = reservations.get(normalized_id)
+    if (order["payment_status"] == "paid" and existing is not None
+        and existing["items"] != requested_items):
+        result["reason"] = "Order items differ from the reserved items"
+        return result
+     
+    reserved_stock = get_reserved_stock(
+    order_state,
+    exclude_order_id=normalized_id
+)
 
     for product_id, quantity in requested_items.items():
 
@@ -521,34 +646,7 @@ def process_order(order, products, **options):
         result["reason"] = "Invalid or oversized monetary amount"
         return result
 
-    # subtotal = calculate_subtotal(order, products)
-
-    # if not is_valid_amount(subtotal):
-    #     result["reason"] = "Invalid calculated subtotal"
-    #     return result
-
-    # discount = (
-    #     calculate_discount(subtotal)
-    #     if apply_discount
-    #     else 0.0
-    # )
-
-    # discount = round(float(discount), 2)
-
-    # shipping = calculate_shipping(
-    #     subtotal,
-    #     include_shipping,
-    #     free_shipping_threshold,
-    #     shipping_fee
-    # )
-
-    # total = calculate_total(
-    #     subtotal,
-    #     -discount,
-    #     shipping
-    # )
-
-    # total = round(float(total), 2)
+    
 
     if not all(
         is_valid_amount(amount)
@@ -558,49 +656,80 @@ def process_order(order, products, **options):
         return result
 
     result["items"] = requested_items
+
+    result["product_details"] = {
+    pid: {"name": products[pid]["name"], "category": products[pid]["category"]}
+    for pid in requested_items
+}
     result["subtotal"] = round(subtotal, 2)
     result["discount"] = round(discount, 2)
     result["shipping"] = round(shipping, 2)
     result["total"] = round(total, 2)
 
-    _RESULT_DETAILS[id(result)] = {
-        "customer_valid": valid_customer,
-        "products": {
-            product_id: {
-                "name": products[product_id]["name"],
-                "category": products[product_id]["category"]
-            }
-            for product_id in requested_items
-        }
-    }
+    product_details = result.get("product_details", {})
+   
 
+    
     if order["payment_status"] == "pending":
 
         result["status"] = "pending"
         result["reason"] = "Payment is pending"
 
-        # Reserve stock without reducing actual stock
-        reservations[normalized_id] = requested_items.copy()
+        existing_reservation = reservations.get(normalized_id)
 
-        return result
+        if existing_reservation is None:
+            current_time = datetime.now()
+            expires_at = (
+            datetime.now()
+            + timedelta(minutes=order_state["reservation_minutes"])
+        )
+            reservations[normalized_id] = {
+                "items": requested_items.copy(),
+                "created_at": current_time,
+                "expires_at": current_time + timedelta(
+                    minutes=order_state["reservation_minutes"]
+                )
+            }
+
+        else:
+            expires_at = existing_reservation["expires_at"]
+
+
+        
+        return result  
+
 
     if order["payment_status"] == "paid":
 
-        for product_id, quantity in requested_items.items():
+        if normalized_id in reservations:
 
-            products[product_id]["stock"] -= quantity
+            confirmed = confirm_order(
+            normalized_id,
+            products,
+            order_state,
+            processed_order_ids
+        )
 
-        reservations.pop(normalized_id, None)
+            if not confirmed:
+                result["reason"] = "Reservation expired or could not be confirmed"
+                return result
 
-        processed.add(normalized_id)
+        else:
 
-        if processed_order_ids is not None:
-            processed_order_ids.add(normalized_id)
+        # New order with immediate payment.
+            for product_id, quantity in requested_items.items():
+
+                products[product_id]["stock"] -= quantity
+
+            processed.add(normalized_id)
+
+            if processed_order_ids is not None:
+                processed_order_ids.add(normalized_id)
 
         result["status"] = "paid"
         result["reason"] = "Order processed successfully"
 
-        return result
+    return result
 
 # 6. FILTER ORDERS
 def filter_by_status(processed_orders, status):
@@ -642,9 +771,9 @@ def generate_customer_report(processed_orders):
         if order["status"] == "rejected":
             continue
 
-        details = _RESULT_DETAILS.get(id(order), {})
+        
 
-        if details.get("customer_valid", order["customer"] is not None):
+        if order.get("customer_valid",order['customer'] is not None):
             unique_customers.add(order["customer"])
 
     unique_customers = sorted(unique_customers)
@@ -686,8 +815,8 @@ def generate_product_report(
 
     for order in paid_orders:
 
-        details = _RESULT_DETAILS.get(id(order), {})
-        snapshots = details.get("products", {})
+        
+        snapshots = order.get('product_details',{})
 
         for product_id, quantity in order["items"].items():
 
@@ -899,6 +1028,7 @@ def main():
 
     products = get_starter_products()
     orders = get_starter_orders()
+    order_state = create_order_state()
 
     money = make_money_formatter()
 
@@ -912,6 +1042,7 @@ def main():
         result = process_order(
             order,
             products,
+            order_state,
             processed_order_ids=processed_order_ids
         )
 
@@ -941,6 +1072,7 @@ def main():
     custom_result = process_order(
         orders[0],
         fresh_products,
+        create_order_state(),
         apply_discount=False,
         include_shipping=False
     )
