@@ -1,4 +1,4 @@
-from Ecommerce import (get_starter_orders, get_starter_products,
+from Ecommerce import (get_starter_orders, get_starter_products,create_order_state,
                           generate_sales_report, process_order)
 
 def make_order(items, customer="Ali", status="paid", order_id="T1"):
@@ -6,11 +6,33 @@ def make_order(items, customer="Ali", status="paid", order_id="T1"):
     return {"order_id": order_id, "customer": customer, "payment_status": status,
             "items": [{"product_id": p, "quantity": q} for p, q in items]}
 
+
 def rejected_safely(order):
     """True if the order is rejected AND no stock changed."""
     products = get_starter_products()
     result = process_order(order, products)
     return result["status"] == "rejected" and products == get_starter_products()
+
+def stock_of(products):
+    """Return {product_id: stock} so we can compare stock before and after."""
+    return {pid: product["stock"] for pid, product in products.items()}
+
+
+def oversized_rejected_safely(order, products, **options):
+    """True if the order is rejected WITHOUT crashing and stock is unchanged."""
+    before = stock_of(products)
+    try:
+        result = process_order(order, products, **options)
+    except Exception:
+        return False
+    return result["status"] == "rejected" and stock_of(products) == before
+
+
+def products_with(product_id, field, value):
+    """Fresh starter products with one field changed."""
+    products = get_starter_products()
+    products[product_id][field] = value
+    return products
 
 def report_for(orders, limit=5):
     products = get_starter_products()
@@ -46,6 +68,33 @@ def run_tests():
     products = get_starter_products()
     result = process_order(make_order([("P001", 10)]), products)
     check(results, "exact remaining stock accepted", result["status"] == "paid" and products["P001"]["stock"] == 0)
+
+        # ---- oversized numbers: must be rejected, never crash, stock unchanged
+    one_mouse = make_order([("P002", 1)])
+    for label, bad_price in [("10**400", 10**400), ("1e308", 1e308), ("inf", float("inf")),
+                             ("nan", float("nan")), ("just over limit", 1_000_000_001)]:
+        check(results, "oversized product price " + label,
+              oversized_rejected_safely(one_mouse, products_with("P002", "price", bad_price)))
+    check(results, "huge quantity 10**400",
+          oversized_rejected_safely(make_order([("P002", 10**400)]), get_starter_products()))
+    check(results, "subtotal over the limit",
+          oversized_rejected_safely(make_order([("P002", 2)]),
+                                    products_with("P002", "price", 1_000_000_000)))
+    for label, bad_fee in [("10**400", 10**400), ("inf", float("inf")), ("just over limit", 1_000_000_001)]:
+        check(results, "oversized shipping fee " + label,
+              oversized_rejected_safely(one_mouse, get_starter_products(), shipping_fee=bad_fee))
+        check(results, "oversized free shipping threshold " + label,
+              oversized_rejected_safely(one_mouse, get_starter_products(), free_shipping_threshold=bad_fee))
+    # a pending order with an oversized price must not create a reservation
+    state = create_order_state()
+    pending_big = make_order([("P002", 1)], status="pending", order_id="BIG1")
+    process_order(pending_big, products_with("P002", "price", 10**400), state)
+    check(results, "oversized pending order reserves nothing", state["reservations"] == {})
+    # boundary: a price exactly at the limit is still allowed
+    products = products_with("P002", "price", 1_000_000_000)
+    result = process_order(one_mouse, products)
+    check(results, "price exactly at the limit is accepted",
+          result["status"] == "paid" and products["P002"]["stock"] == 49)
     # ---- edge cases 7-8: empty products dictionary, empty orders list
     processed = [process_order(o, {}) for o in get_starter_orders()]
     report = generate_sales_report(processed, {})
