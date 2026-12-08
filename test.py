@@ -192,6 +192,22 @@ def run_tests():
     state["reservation_minutes"] = 15
     result = process_order(make_order([("P001", 10)], order_id="E2"), products, state)
     check(results, "a new order ID can use the released stock", result["status"] == "paid")
+
+        # ---- reservation pricing is locked until confirmation
+    products, state = get_starter_products(), create_order_state()
+    pending = process_order(make_order([("P002", 20)], status="pending", order_id="L1"), products, state)
+    products["P002"]["price"] = 40
+    paid = process_order(make_order([("P002", 20)], order_id="L1"), products, state)
+    check(results, "paid total uses the price locked at the pending step",
+          paid["status"] == "paid" and paid["subtotal"] == 500.0 and paid["total"] == pending["total"] == 450.0)
+    check(results, "stock is deducted once after a price change", products["P002"]["stock"] == 30)
+    products, state = get_starter_products(), create_order_state()
+    pending = process_order(make_order([("P002", 20)], status="pending", order_id="L2"), products, state)
+    paid = process_order(make_order([("P002", 20)], order_id="L2"), products, state, apply_discount=False)
+    check(results, "options given at payment do not change the locked total", paid["total"] == pending["total"])
+    products["P002"]["price"] = 40
+    other = process_order(make_order([("P002", 1)], order_id="L3"), products, state)
+    check(results, "a new order uses the new price", other["status"] == "paid" and other["total"] == 60.0)
     # ---- show the results
     for name, passed in results:
         print("PASS" if passed else "FAIL", "-", name)
