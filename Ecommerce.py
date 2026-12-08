@@ -583,7 +583,7 @@ def process_order(order, products, order_state=None, **options):
     requested_items = merge_items(order)
 
     existing = reservations.get(normalized_id)
-    if (order["payment_status"] == "paid" and existing is not None
+    if (existing is not None
         and existing["items"] != requested_items):
         result["reason"] = "Order items differ from the reserved items"
         return result
@@ -675,9 +675,8 @@ def process_order(order, products, order_state=None, **options):
         result["status"] = "pending"
         result["reason"] = "Payment is pending"
 
-        existing_reservation = reservations.get(normalized_id)
 
-        if existing_reservation is None:
+        if existing is None:
             current_time = datetime.now()
             expires_at = (
             datetime.now()
@@ -692,7 +691,7 @@ def process_order(order, products, order_state=None, **options):
             }
 
         else:
-            expires_at = existing_reservation["expires_at"]
+            expires_at = existing["expires_at"]
 
 
         
