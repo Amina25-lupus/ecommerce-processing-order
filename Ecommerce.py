@@ -655,6 +655,13 @@ def process_order(order, products, order_state=None, **options):
         result["reason"] = "Invalid calculated amount"
         return result
 
+    if existing is not None and "pricing" in existing:
+        saved = existing["pricing"]
+        subtotal = saved["subtotal"]
+        discount = saved["discount"]
+        shipping = saved["shipping"]
+        total = saved["total"]
+
     result["items"] = requested_items
 
     result["product_details"] = {
@@ -684,6 +691,12 @@ def process_order(order, products, order_state=None, **options):
         )
             reservations[normalized_id] = {
                 "items": requested_items.copy(),
+                "pricing": {
+                    "subtotal": round(subtotal, 2),
+                    "discount": round(discount, 2),
+                    "shipping": round(shipping, 2),
+                    "total": round(total, 2)
+                },
                 "created_at": current_time,
                 "expires_at": current_time + timedelta(
                     minutes=order_state["reservation_minutes"]
