@@ -133,7 +133,7 @@ A misspelled option is rejected with an "Unknown options" reason instead of bein
 ## Python features used
 
 - `*args`: `add_amounts(*amounts)` and `calculate_total(subtotal, *adjustments)`
-- `**kwargs`: `process_order(order, products,order_State=None, **options)`
+- `**kwargs`: `process_order(order, products,order_state=None, **options)`
 - `lambda`: sorting customers, products and low-stock lists
 - List, dictionary and set comprehensions
 - Sets: unique customers, unique categories, and finding missing order fields
