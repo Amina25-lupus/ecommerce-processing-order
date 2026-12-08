@@ -1,5 +1,6 @@
 from Ecommerce import (get_starter_orders, get_starter_products,create_order_state,
-                          generate_sales_report, process_order)
+                          generate_sales_report, process_order, cancel_order, confirm_order,
+                          expire_reservations, get_available_stock)
 
 def make_order(items, customer="Ali", status="paid", order_id="T1"):
     """items is a list of (product_id, quantity) pairs."""
@@ -132,6 +133,65 @@ def run_tests():
     process_order(order, products, processed_order_ids=seen)
     second = process_order(order, products, processed_order_ids=seen)
     check(results, "duplicate order reduces stock once", second["status"] == "rejected" and products["P002"]["stock"] == 48)
+
+        # ---- reservation lifecycle: pending orders reserve stock
+    products, state = get_starter_products(), create_order_state()
+    result = process_order(make_order([("P001", 4)], status="pending", order_id="R1"), products, state)
+    check(results, "pending order creates a reservation",
+          result["status"] == "pending" and "R1" in state["reservations"]
+          and products["P001"]["stock"] == 10 and get_available_stock("P001", products, state) == 6)
+    expiry = state["reservations"]["R1"]["expires_at"]
+    process_order(make_order([("P001", 4)], status="pending", order_id="R1"), products, state)
+    check(results, "same pending order twice: no double reservation, expiry not extended",
+          get_available_stock("P001", products, state) == 6
+          and state["reservations"]["R1"]["expires_at"] == expiry)
+    result = process_order(make_order([("P001", 7)], status="pending", order_id="R1"), products, state)
+    check(results, "pending resubmitted with different items is rejected",
+          result["status"] == "rejected" and state["reservations"]["R1"]["items"] == {"P001": 4})
+    result = process_order(make_order([("P001", 7)], order_id="R1"), products, state)
+    check(results, "paying with different items is rejected",
+          result["status"] == "rejected" and products["P001"]["stock"] == 10 and "R1" in state["reservations"])
+    result = process_order(make_order([("P001", 7)], order_id="R2"), products, state)
+    check(results, "reserved stock is not available to another order", result["status"] == "rejected")
+    result = process_order(make_order([("P001", 4)], order_id="R1"), products, state)
+    check(results, "paying the pending order confirms it and deducts stock once",
+          result["status"] == "paid" and products["P001"]["stock"] == 6 and state["reservations"] == {})
+    result = process_order(make_order([("P001", 4)], order_id="R1"), products, state)
+    check(results, "confirmed order cannot be paid twice",
+          result["status"] == "rejected" and products["P001"]["stock"] == 6)
+    products, state = get_starter_products(), create_order_state()
+    process_order(make_order([("P001", 3)], status="pending", order_id="C1"), products, state)
+    check(results, "confirm_order works once", confirm_order("C1", products, state) is True
+          and products["P001"]["stock"] == 7)
+    check(results, "confirm_order a second time fails", confirm_order("C1", products, state) is False
+          and products["P001"]["stock"] == 7)
+    # cancellation
+    products, state = get_starter_products(), create_order_state()
+    process_order(make_order([("P001", 10)], status="pending", order_id="X1"), products, state)
+    result = process_order(make_order([("P001", 1)], order_id="X2"), products, state)
+    check(results, "a pending order can hold all the stock", result["status"] == "rejected")
+    check(results, "cancel_order releases the reservation",
+          cancel_order("X1", state) is True and get_available_stock("P001", products, state) == 10)
+    check(results, "cancelling twice fails", cancel_order("X1", state) is False)
+    result = process_order(make_order([("P001", 10)], order_id="X1"), products, state)
+    check(results, "cancelled order cannot be paid", result["status"] == "rejected"
+          and products["P001"]["stock"] == 10 and confirm_order("X1", products, state) is False)
+    result = process_order(make_order([("P001", 1)], order_id="X2"), products, state)
+    check(results, "released stock can be bought by another order", result["status"] == "paid")
+    # expiry (a negative reservation time makes the reservation expire at once)
+    products, state = get_starter_products(), create_order_state()
+    state["reservation_minutes"] = -1
+    process_order(make_order([("P001", 10)], status="pending", order_id="E1"), products, state)
+    check(results, "expire_reservations returns the expired order",
+          expire_reservations(state) == ["E1"] and state["reservations"] == {})
+    check(results, "expired reservation releases the stock", get_available_stock("P001", products, state) == 10)
+    result = process_order(make_order([("P001", 10)], order_id="E1"), products, state)
+    check(results, "expired order cannot be paid", result["status"] == "rejected" and products["P001"]["stock"] == 10)
+    result = process_order(make_order([("P001", 10)], status="pending", order_id="E1"), products, state)
+    check(results, "expired order cannot be reserved again", result["status"] == "rejected" and state["reservations"] == {})
+    state["reservation_minutes"] = 15
+    result = process_order(make_order([("P001", 10)], order_id="E2"), products, state)
+    check(results, "a new order ID can use the released stock", result["status"] == "paid")
     # ---- show the results
     for name, passed in results:
         print("PASS" if passed else "FAIL", "-", name)
