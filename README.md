@@ -25,7 +25,7 @@ This processes the three starter orders and prints the order results and the sal
 python test.py
 ```
 
-Each test prints `PASS` or `FAIL`, followed by a total such as `53 of 53 tests passed`.
+Each test prints `PASS` or `FAIL`, followed by a total such as `72 of 72 tests passed`.
 If any test fails, the script exits with code `1`, so automated checks treat the run as failed. If all pass, the exit code is `0`.
 
 ## What it does
@@ -77,12 +77,12 @@ If any test fails, the script exits with code `1`, so automated checks treat the
 
 ```python
 order_state = create_order_state()
-process_order(order, products,order_state=None, apply_discount=False, include_shipping=False)
+process_order(order, products, order_state, apply_discount=False, include_shipping=False)
 ```
 
 | Option | Default | Meaning |
 |---|---|---|
-| `order_state` | `None` | Set to `None` for no order state |
+| `order_state` | new state | Pass the **same** state to every call so reservations, expiry and cancellation are tracked. If left out, each call uses a fresh state and nothing is remembered between calls. |
 | `apply_discount` | `True` | Set to `False` for no discount |
 | `include_shipping` | `True` | Set to `False` for no shipping charge |
 | `free_shipping_threshold` | `500` | Subtotal at which shipping becomes free |
@@ -108,13 +108,14 @@ A misspelled option is rejected with an "Unknown options" reason instead of bein
 - Pending order expiry and cancellation (stock is released)
 - Expired or cancelled order IDs cannot be paid or resubmitted
 - Same pending order submitted twice (no double reservation, expiry not extended)
-- Duplicate order IDs (using order_state or processed_order_ids).
+- Duplicate order IDs (using `order_state` or `processed_order_ids`).
 
 ## Pending orders and reservations
 
 - A pending order **reserves** its stock for **15 minutes** (`reservation_minutes` in the order state). The product's `stock` value does not change; the reserved quantity is simply not available to other orders.
 - The reservation is released when it **expires** or when `cancel_order(order_id, order_state)` is called, so a pending order can never block inventory forever.
 - Submitting the same pending order again does **not** reserve twice and does **not** extend the expiry time.
+- Submitting the same pending order again with **different items** is **rejected**; the reservation stays as it was.
 - Submitting the same order ID as `paid` while its reservation is active **confirms** it: stock is deducted once. The items must match the reserved items.
 - An **expired or cancelled order ID is remembered** and cannot be paid or resubmitted. The customer must place a new order with a new ID.
 - Reservations live in an `order_state` created by `create_order_state()` and passed to every `process_order` call. There is no hidden global state. If no state is passed, `process_order` uses a fresh one, so reservations are only tracked when the same state is passed each time.
@@ -132,32 +133,32 @@ A misspelled option is rejected with an "Unknown options" reason instead of bein
 ## Python features used
 
 - `*args`: `add_amounts(*amounts)` and `calculate_total(subtotal, *adjustments)`
-- `**kwargs`: `process_order(order, products, **options)`
+- `**kwargs`: `process_order(order, products,order_State=None, **options)`
 - `lambda`: sorting customers, products and low-stock lists
 - List, dictionary and set comprehensions
 - Sets: unique customers, unique categories, and finding missing order fields
-- LEGB scopes: a read-only global constant, a closure (`make_money_formatter`), and data passed as arguments instead of global variables,order state is passed explicitly, with no global state
+- LEGB scopes: a read-only global constant, a closure (`make_money_formatter`), and data passed as arguments instead of global variables; the order state is passed explicitly
 
 ## Sample output (excerpt)
 
 ```
-========== ORDER PROCESSING ==========
+ ORDER PROCESSING
 ORD001 | paid | $1062.50 | Order processed successfully
 ORD002 | paid | $447.50 | Order processed successfully
 ORD003 | pending | $145.00 | Payment is pending
 
-========== SALES REPORT ==========
+ SALES REPORT 
 Total orders: 3
 Paid orders: 2
 Pending orders: 1
 Rejected orders: 0
 
-Revenue: $1510.00
+Revenue: $1,510.00
 Discount: $210.00
 Shipping: $20.00
 
 Customer spending:
-Ali : $1062.50
+Ali : $1,062.50
 Ahmed : $447.50
 Top customer(s): Ali
 
