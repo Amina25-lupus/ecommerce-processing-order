@@ -25,7 +25,7 @@ This processes the three starter orders and prints the order results and the sal
 python test.py
 ```
 
-Each test prints `PASS` or `FAIL`, followed by a total such as `72 of 72 tests passed`.
+Each test prints `PASS` or `FAIL`, followed by a total such as `76 of 76 tests passed`.
 If any test fails, the script exits with code `1`, so automated checks treat the run as failed. If all pass, the exit code is `0`.
 
 ## What it does
@@ -119,6 +119,7 @@ A misspelled option is rejected with an "Unknown options" reason instead of bein
 - Submitting the same order ID as `paid` while its reservation is active **confirms** it: stock is deducted once. The items must match the reserved items.
 - An **expired or cancelled order ID is remembered** and cannot be paid or resubmitted. The customer must place a new order with a new ID.
 - Reservations live in an `order_state` created by `create_order_state()` and passed to every `process_order` call. There is no hidden global state. If no state is passed, `process_order` uses a fresh one, so reservations are only tracked when the same state is passed each time.
+- A reservation **locks the price**. The subtotal, discount, shipping and total are saved when the order is first reserved, and the same amounts are used when it is paid, even if product prices or options change in between. A new order ID always uses the current prices.
 
 ## Decisions and assumptions
 
