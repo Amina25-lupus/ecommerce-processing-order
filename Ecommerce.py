@@ -668,6 +668,9 @@ def process_order(order, products, order_state=None, **options):
     pid: {"name": products[pid]["name"], "category": products[pid]["category"]}
     for pid in requested_items
 }
+    if existing is not None and "product_details" in existing:
+        result["product_details"] = existing["product_details"]
+        
     result["subtotal"] = round(subtotal, 2)
     result["discount"] = round(discount, 2)
     result["shipping"] = round(shipping, 2)
@@ -691,6 +694,10 @@ def process_order(order, products, order_state=None, **options):
         )
             reservations[normalized_id] = {
                 "items": requested_items.copy(),
+                 "product_details": {
+                    pid: dict(details)
+                    for pid, details in result["product_details"].items()
+                },
                 "pricing": {
                     "subtotal": round(subtotal, 2),
                     "discount": round(discount, 2),
@@ -728,7 +735,6 @@ def process_order(order, products, order_state=None, **options):
 
         else:
 
-        # New order with immediate payment.
             for product_id, quantity in requested_items.items():
 
                 products[product_id]["stock"] -= quantity

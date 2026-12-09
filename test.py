@@ -208,6 +208,22 @@ def run_tests():
     products["P002"]["price"] = 40
     other = process_order(make_order([("P002", 1)], order_id="L3"), products, state)
     check(results, "a new order uses the new price", other["status"] == "paid" and other["total"] == 60.0)
+
+        # ---- reservation also locks the product name and category
+    products, state = get_starter_products(), create_order_state()
+    process_order(make_order([("P002", 2)], status="pending", order_id="N1"), products, state)
+    products["P002"]["name"] = "Gaming Mouse"
+    products["P002"]["category"] = "Gaming"
+    paid = process_order(make_order([("P002", 2)], order_id="N1"), products, state)
+    check(results, "confirmed order keeps the name and category from the pending step",
+          paid["status"] == "paid"
+          and paid["product_details"]["P002"] == {"name": "Mouse", "category": "Accessories"})
+    report = generate_sales_report([paid], products)
+    check(results, "report uses the locked name and category",
+          report["best_products"] == ["Mouse"] and report["categories"] == ["Accessories"])
+    other = process_order(make_order([("P002", 1)], order_id="N2"), products, state)
+    check(results, "a new order uses the current name",
+          other["product_details"]["P002"]["name"] == "Gaming Mouse")
     # ---- show the results
     for name, passed in results:
         print("PASS" if passed else "FAIL", "-", name)

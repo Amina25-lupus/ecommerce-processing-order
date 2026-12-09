@@ -25,7 +25,7 @@ This processes the three starter orders and prints the order results and the sal
 python test.py
 ```
 
-Each test prints `PASS` or `FAIL`, followed by a total such as `76 of 76 tests passed`.
+Each test prints `PASS` or `FAIL`, followed by a total such as `79 of 79 tests passed`.
 If any test fails, the script exits with code `1`, so automated checks treat the run as failed. If all pass, the exit code is `0`.
 
 ## What it does
@@ -109,6 +109,7 @@ A misspelled option is rejected with an "Unknown options" reason instead of bein
 - Expired or cancelled order IDs cannot be paid or resubmitted
 - Same pending order submitted twice (no double reservation, expiry not extended)
 - Duplicate order IDs (using `order_state` or `processed_order_ids`).
+- Tested on Python 3.11 to 3.14
 
 ## Pending orders and reservations
 
