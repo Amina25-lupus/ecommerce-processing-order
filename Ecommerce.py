@@ -1,6 +1,9 @@
 # E-COMMERCE ORDER PROCESSING SYSTEM
 from datetime import datetime, timedelta
+from decimal import Decimal, ROUND_HALF_UP
 DEFAULT_CURRENCY = "$"
+CENT = Decimal("0.01")
+MAX_AMOUNT = 1_000_000_000
 
 
 """pending orders reserve stock for 15 minutes, that cancel or expiry releases it, and that expired or cancelled IDs can't be reused."""
@@ -94,18 +97,30 @@ def get_starter_orders():
 
 # 2. HELPER FUNCTIONS
 
+def to_decimal(value):
+    return Decimal(str(value))
+
+
+def round_cents(amount):
+    return amount.quantize(CENT, rounding=ROUND_HALF_UP)
+
+
 def add_amounts(*amounts):
-    """Accept any number of monetary amounts."""
-    return sum(amounts)
+    total = Decimal("0")
+    for amount in amounts:
+        total += to_decimal(amount)
+    return total
+
+def money_sum(*amounts):
+    return float(round_cents(add_amounts(*amounts)))
 
 
 def calculate_total(subtotal, *adjustments):
-    """Add or subtract any number of adjustments."""
-    return round(add_amounts(subtotal, *adjustments), 2)
+    return money_sum(subtotal, *adjustments)
 
 
 def clean_text(value):
-    """Return trimmed text, or UNKNOWN if the value is invalid."""
+    
 
     if isinstance(value, str) and value.strip():
         return value.strip()
@@ -114,7 +129,6 @@ def clean_text(value):
 
 
 def merge_items(order):
-    """Combine duplicate product IDs. Only call this on a validated order."""
 
     requested_items = {}
 
@@ -132,15 +146,13 @@ def merge_items(order):
 
 def is_valid_amount(value):
 
-    MAX_VALUE = 1_000_000_000
-
     if isinstance(value, bool):
         return False
 
     if not isinstance(value, (int, float)):
         return False
 
-    if value < 0 or value > MAX_VALUE:
+    if value < 0 or value > MAX_AMOUNT:
         return False
 
     if value != value or abs(value) == float("inf"):
@@ -152,7 +164,7 @@ def is_valid_amount(value):
         return False
 
 
-def check_product(product):
+def check_product(product , check_price=True):
     """Return "" if the product record is fine, otherwise the problem."""
 
     if not isinstance(product, dict):
@@ -164,7 +176,7 @@ def check_product(product):
     if not isinstance(product.get("category"), str) or not product["category"].strip():
         return "Invalid product category"
 
-    if not is_valid_amount(product.get("price")):
+    if check_price and not is_valid_amount(product.get("price")):
         return "Invalid product price"
 
     stock = product.get("stock")
@@ -189,7 +201,7 @@ def is_valid_stock_limit(value):
     )
 
 
-def validate_order(order, products):
+def validate_order(order, products,check_price=True):
 
     if not isinstance(order, dict):
         return False, "Invalid order format"
@@ -259,7 +271,7 @@ def validate_order(order, products):
 
     for product_id, quantity in requested_quantities.items():
 
-        problem = check_product(products[product_id])
+        problem = check_product(products[product_id], check_price=False)
 
         if problem:
             return False, problem + " for " + product_id
@@ -272,7 +284,7 @@ def validate_order(order, products):
 # 4. CALCULATIONS
 def calculate_subtotal(order, products):
 
-    subtotal = 0
+    subtotal = Decimal("0")
 
     for item in order["items"]:
 
@@ -282,20 +294,18 @@ def calculate_subtotal(order, products):
         if not is_valid_amount(price):
             raise ValueError("Invalid product price")
 
-        try:
-            line_total = price * quantity
-        except OverflowError:
-            raise ValueError("Order amount is too large")
+        # Decimal gives exact cents: 0.10 * 3 is 0.30, not 0.30000000000000004
+        line_total = to_decimal(price) * quantity
 
-        if not is_valid_amount(line_total):
+        if line_total > MAX_AMOUNT:
             raise ValueError("Order amount is too large")
 
         subtotal += line_total
 
-        if not is_valid_amount(subtotal):
+        if subtotal > MAX_AMOUNT:
             raise ValueError("Subtotal is too large")
 
-    return round(subtotal, 2)
+    return float(round_cents(subtotal))
 
 
 def calculate_discount(subtotal):
@@ -315,7 +325,9 @@ def calculate_discount(subtotal):
     else:
         percentage = 0
 
-    return round(subtotal * percentage / 100, 2)
+    discount = to_decimal(subtotal) * percentage / 100
+
+    return float(round_cents(discount))
 
 
 def calculate_shipping(
@@ -340,7 +352,44 @@ def calculate_shipping(
     if subtotal >= free_shipping_threshold:
         return 0.0
 
-    return round(float(shipping_fee), 2)
+    return float(round_cents(to_decimal(shipping_fee)))
+
+def calculate_order_amounts(
+    order,
+    products,
+    apply_discount,
+    include_shipping,
+    free_shipping_threshold,
+    shipping_fee
+):
+    
+
+    subtotal = calculate_subtotal(order, products)
+
+    if not is_valid_amount(subtotal):
+        raise ValueError("Invalid calculated subtotal")
+
+    discount = calculate_discount(subtotal) if apply_discount else 0.0
+
+    if not is_valid_amount(discount):
+        raise ValueError("Invalid calculated discount")
+
+    shipping = calculate_shipping(
+        subtotal,
+        include_shipping,
+        free_shipping_threshold,
+        shipping_fee
+    )
+
+    if not is_valid_amount(shipping):
+        raise ValueError("Invalid calculated shipping")
+
+    total = calculate_total(subtotal, -discount, shipping)
+
+    if not is_valid_amount(total):
+        raise ValueError("Invalid calculated total")
+
+    return subtotal, discount, shipping, total
 
 def expire_reservations(order_state):
     current_time = datetime.now()
@@ -565,8 +614,16 @@ def process_order(order, products, order_state=None, **options):
         result["reason"] = "Order has already been processed"
         return result
 
+    existing = reservations.get(normalized_id)
+    locked = (
+        existing is not None
+        and "pricing" in existing
+    )
 
-    is_valid, message = validate_order(order, products)
+    is_valid, message = validate_order(
+        order, products, check_price=not locked
+    )
+
 
     if not is_valid:
         result["reason"] = message
@@ -582,7 +639,7 @@ def process_order(order, products, order_state=None, **options):
     
     requested_items = merge_items(order)
 
-    existing = reservations.get(normalized_id)
+    # existing = reservations.get(normalized_id)
     if (existing is not None
         and existing["items"] != requested_items):
         result["reason"] = "Order items differ from the reserved items"
@@ -607,53 +664,62 @@ def process_order(order, products, order_state=None, **options):
             )
             return result
 
+    if locked:
+        # Use the amounts saved when the order was first reserved.
+        saved = existing["pricing"]
+        subtotal = saved["subtotal"]
+        discount = saved["discount"]
+        shipping = saved["shipping"]
+        total = saved["total"]
 
-    try:
-        subtotal = calculate_subtotal(order, products)
+    else:
+        
+        try:
+            subtotal = calculate_subtotal(order, products)
 
-        if not is_valid_amount(subtotal):
-            raise ValueError("Invalid calculated subtotal")
+            if not is_valid_amount(subtotal):
+                raise ValueError("Invalid calculated subtotal")
 
-        discount = (
-        calculate_discount(subtotal)
-        if apply_discount
-        else 0.0
+            discount = (
+            calculate_discount(subtotal)
+            if apply_discount
+            else 0.0
     )
 
-        if not is_valid_amount(discount):
-            raise ValueError("Invalid calculated discount")
+            if not is_valid_amount(discount):
+                raise ValueError("Invalid calculated discount")
 
-        shipping = calculate_shipping(
-        subtotal,
-        include_shipping,
-        free_shipping_threshold,
-        shipping_fee
+            shipping = calculate_shipping(
+            subtotal,
+            include_shipping,
+            free_shipping_threshold,
+            shipping_fee
     )
 
-        if not is_valid_amount(shipping):
-            raise ValueError("Invalid calculated shipping")
+            if not is_valid_amount(shipping):
+                raise ValueError("Invalid calculated shipping")
 
-        total = calculate_total(
-        subtotal,
-        -discount,
-        shipping
+            total = calculate_total(
+            subtotal,
+            -discount,
+            shipping
     )
 
-        if not is_valid_amount(total):
-            raise ValueError("Invalid calculated total")
+            if not is_valid_amount(total):
+                raise ValueError("Invalid calculated total")
 
-    except (ValueError, OverflowError):
-        result["reason"] = "Invalid or oversized monetary amount"
-        return result
+        except (ValueError, ArithmeticError):
+            result["reason"] = "Invalid or oversized monetary amount"
+            return result
 
     
 
-    if not all(
-        is_valid_amount(amount)
-        for amount in (discount, shipping, total)
+        if not all(
+            is_valid_amount(amount)
+            for amount in (discount, shipping, total)
     ):
-        result["reason"] = "Invalid calculated amount"
-        return result
+            result["reason"] = "Invalid calculated amount"
+            return result
 
     if existing is not None and "pricing" in existing:
         saved = existing["pricing"]
@@ -671,10 +737,10 @@ def process_order(order, products, order_state=None, **options):
     if existing is not None and "product_details" in existing:
         result["product_details"] = existing["product_details"]
         
-    result["subtotal"] = round(subtotal, 2)
-    result["discount"] = round(discount, 2)
-    result["shipping"] = round(shipping, 2)
-    result["total"] = round(total, 2)
+    result["subtotal"] = float(round_cents(to_decimal(subtotal)))
+    result["discount"] = float(round_cents(to_decimal(discount)))
+    result["shipping"] = float(round_cents(to_decimal(shipping)))
+    result["total"] = float(round_cents(to_decimal(total)))
 
     product_details = result.get("product_details", {})
    
@@ -699,10 +765,10 @@ def process_order(order, products, order_state=None, **options):
                     for pid, details in result["product_details"].items()
                 },
                 "pricing": {
-                    "subtotal": round(subtotal, 2),
-                    "discount": round(discount, 2),
-                    "shipping": round(shipping, 2),
-                    "total": round(total, 2)
+                    "subtotal": float(round_cents(to_decimal(subtotal))),
+                    "discount": float(round_cents(to_decimal(discount))),
+                    "shipping": float(round_cents(to_decimal(shipping))),
+                    "total": float(round_cents(to_decimal(total)))
                 },
                 "created_at": current_time,
                 "expires_at": current_time + timedelta(
@@ -771,10 +837,7 @@ def generate_customer_report(processed_orders):
 
         customer = order["customer"]
 
-        spending[customer] = round(
-            spending.get(customer, 0.0) + order["total"],
-            2
-        )
+        spending[customer] =money_sum(spending.get(customer, 0), order["total"])
 
     ranking = sorted(
         spending.items(),
@@ -948,16 +1011,16 @@ def generate_sales_report(
             for order in rejected_orders
         ],
 
-        "revenue": round(
-            sum(order["total"] for order in paid_orders), 2
+        "revenue": money_sum(
+            *[order["total"] for order in paid_orders]
         ),
 
-        "discount": round(
-            sum(order["discount"] for order in paid_orders), 2
+        "discount": money_sum(
+            *[order["discount"] for order in paid_orders]
         ),
 
-        "shipping": round(
-            sum(order["shipping"] for order in paid_orders), 2
+        "shipping": money_sum(
+            *[order["shipping"] for order in paid_orders]
         ),
 
         "customer_spending": customer_report["ranking"],

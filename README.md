@@ -25,7 +25,7 @@ This processes the three starter orders and prints the order results and the sal
 python test.py
 ```
 
-Each test prints `PASS` or `FAIL`, followed by a total such as `79 of 79 tests passed`.
+Each test prints `PASS` or `FAIL`, followed by a total such as `123 of 123 tests passed`.
 If any test fails, the script exits with code `1`, so automated checks treat the run as failed. If all pass, the exit code is `0`.
 
 ## What it does

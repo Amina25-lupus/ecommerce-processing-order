@@ -1,6 +1,7 @@
+import Ecommerce
 from Ecommerce import (get_starter_orders, get_starter_products,create_order_state,
                           generate_sales_report, process_order, cancel_order, confirm_order,
-                          expire_reservations, get_available_stock)
+                          expire_reservations, get_available_stock,calculate_discount)
 
 def make_order(items, customer="Ali", status="paid", order_id="T1"):
     """items is a list of (product_id, quantity) pairs."""
@@ -35,6 +36,13 @@ def products_with(product_id, field, value):
     products[product_id][field] = value
     return products
 
+def reserve_mice(order_id):
+    """Pending order for 20 mice at $25: subtotal 500, discount 50, shipping 0, total 450."""
+    products, state = get_starter_products(), create_order_state()
+    pending = process_order(make_order([("P002", 20)], status="pending", order_id=order_id), products, state)
+    return products, state, pending
+
+
 def report_for(orders, limit=5):
     products = get_starter_products()
     processed = [process_order(order, products) for order in orders]
@@ -57,34 +65,34 @@ def run_tests():
     check(results, "valid item + unknown item", rejected_safely(make_order([("P002", 1), ("P999", 1)])))
     check(results, "zero quantity", rejected_safely(make_order([("P002", 0)])))
     for qty in (-1, -5):
-        check(results, "negative quantity " + str(qty), rejected_safely(make_order([("P002", qty)])))
+      check(results, "negative quantity " + str(qty), rejected_safely(make_order([("P002", qty)])))
     check(results, "quantity greater than stock", rejected_safely(make_order([("P001", 11)])))
     check(results, "same product on 2 lines (6+6 > 10)", rejected_safely(make_order([("P001", 6), ("P001", 6)])))
     check(results, "order with no items", rejected_safely(make_order([])))
     for status in ("refunded", "", None, ["paid"]):
-        check(results, "invalid payment status " + str(status), rejected_safely(make_order([("P002", 1)], status=status)))
+      check(results, "invalid payment status " + str(status), rejected_safely(make_order([("P002", 1)], status=status)))
     for bad in (None, "junk", 5, {}):
-        check(results, "garbage order " + str(bad), rejected_safely(bad))
+      check(results, "garbage order " + str(bad), rejected_safely(bad))
     # ---- boundary: ordering exactly the remaining stock is allowed
     products = get_starter_products()
     result = process_order(make_order([("P001", 10)]), products)
     check(results, "exact remaining stock accepted", result["status"] == "paid" and products["P001"]["stock"] == 0)
 
-        # ---- oversized numbers: must be rejected, never crash, stock unchanged
+    # ---- oversized numbers: must be rejected, never crash, stock unchanged
     one_mouse = make_order([("P002", 1)])
     for label, bad_price in [("10**400", 10**400), ("1e308", 1e308), ("inf", float("inf")),
                              ("nan", float("nan")), ("just over limit", 1_000_000_001)]:
-        check(results, "oversized product price " + label,
-              oversized_rejected_safely(one_mouse, products_with("P002", "price", bad_price)))
+      check(results, "oversized product price " + label,
+            oversized_rejected_safely(one_mouse, products_with("P002", "price", bad_price)))
     check(results, "huge quantity 10**400",
           oversized_rejected_safely(make_order([("P002", 10**400)]), get_starter_products()))
     check(results, "subtotal over the limit",
           oversized_rejected_safely(make_order([("P002", 2)]),
                                     products_with("P002", "price", 1_000_000_000)))
     for label, bad_fee in [("10**400", 10**400), ("inf", float("inf")), ("just over limit", 1_000_000_001)]:
-        check(results, "oversized shipping fee " + label,
+      check(results, "oversized shipping fee " + label,
               oversized_rejected_safely(one_mouse, get_starter_products(), shipping_fee=bad_fee))
-        check(results, "oversized free shipping threshold " + label,
+      check(results, "oversized free shipping threshold " + label,
               oversized_rejected_safely(one_mouse, get_starter_products(), free_shipping_threshold=bad_fee))
     # a pending order with an oversized price must not create a reservation
     state = create_order_state()
@@ -134,7 +142,7 @@ def run_tests():
     second = process_order(order, products, processed_order_ids=seen)
     check(results, "duplicate order reduces stock once", second["status"] == "rejected" and products["P002"]["stock"] == 48)
 
-        # ---- reservation lifecycle: pending orders reserve stock
+    # ---- reservation lifecycle: pending orders reserve stock
     products, state = get_starter_products(), create_order_state()
     result = process_order(make_order([("P001", 4)], status="pending", order_id="R1"), products, state)
     check(results, "pending order creates a reservation",
@@ -193,7 +201,7 @@ def run_tests():
     result = process_order(make_order([("P001", 10)], order_id="E2"), products, state)
     check(results, "a new order ID can use the released stock", result["status"] == "paid")
 
-        # ---- reservation pricing is locked until confirmation
+    # ---- reservation pricing is locked until confirmation
     products, state = get_starter_products(), create_order_state()
     pending = process_order(make_order([("P002", 20)], status="pending", order_id="L1"), products, state)
     products["P002"]["price"] = 40
@@ -209,7 +217,7 @@ def run_tests():
     other = process_order(make_order([("P002", 1)], order_id="L3"), products, state)
     check(results, "a new order uses the new price", other["status"] == "paid" and other["total"] == 60.0)
 
-        # ---- reservation also locks the product name and category
+    # ---- reservation also locks the product name and category
     products, state = get_starter_products(), create_order_state()
     process_order(make_order([("P002", 2)], status="pending", order_id="N1"), products, state)
     products["P002"]["name"] = "Gaming Mouse"
@@ -224,13 +232,155 @@ def run_tests():
     other = process_order(make_order([("P002", 1)], order_id="N2"), products, state)
     check(results, "a new order uses the current name",
           other["product_details"]["P002"]["name"] == "Gaming Mouse")
+    # ================= EXACT CENTS EVERYWHERE (NO FLOAT ERRORS) =================
+    for price, qty, subtotal in [(0.10, 3, 0.3), (1.10, 3, 3.3), (0.07, 100, 7.0), (19.99, 3, 59.97)]:
+        products = get_starter_products()
+        products["P002"]["price"] = price
+        products["P002"]["stock"] = 1000
+        result = process_order(make_order([("P002", qty)]), products)
+        check(results, "exact subtotal " + str(price) + " x " + str(qty),
+              result["status"] == "paid" and result["subtotal"] == subtotal)
+    products = get_starter_products()
+    products["P002"]["price"] = 0.10
+    products["P003"]["price"] = 0.20
+    result = process_order(make_order([("P002", 1), ("P003", 1)]), products)
+    check(results, "0.10 + 0.20 gives exactly 0.30 (total 20.30 with shipping)",
+          result["status"] == "paid" and result["subtotal"] == 0.3 and result["total"] == 20.3)
+    products = get_starter_products()
+    products["P002"]["price"] = 1.10
+    orders = [make_order([("P002", 3)], "Ali", order_id="M" + str(n)) for n in range(1, 8)]
+    processed = [process_order(order, products) for order in orders]
+    report = generate_sales_report(processed, products)
+    check(results, "report adds cents exactly (7 orders of 23.30)",
+          report["revenue"] == 163.1 and report["shipping"] == 140.0 and dict(report["customer_spending"]) == {"Ali": 163.1})
+    # ================= PROBLEM 1: CONFIRMATION USES THE SAVED PRICE =================
+    products, state, pending = reserve_mice("S1")
+    check(results, "pending order saves subtotal 500, discount 50, shipping 0, total 450",
+          pending["status"] == "pending" and pending["subtotal"] == 500.0 and pending["discount"] == 50.0
+          and pending["shipping"] == 0.0 and pending["total"] == 450.0)
+    # the catalog price changes AFTER the reservation, in many ways
+    for label, new_price in [("price doubles", 50), ("price drops to 1", 1),
+                             ("price becomes huge (60,000,000)", 60_000_000),
+                             ("price becomes 10**400", 10**400),
+                             ("price becomes infinity", float("inf")),
+                             ("price becomes NaN", float("nan")),
+                             ("price becomes negative", -5)]:
+        products, state, pending = reserve_mice("S2")
+        products["P002"]["price"] = new_price
+        paid = process_order(make_order([("P002", 20)], order_id="S2"), products, state)
+        check(results, "confirm after catalog change: " + label,
+              paid["status"] == "paid" and paid["subtotal"] == 500.0 and paid["discount"] == 50.0
+              and paid["shipping"] == 0.0 and paid["total"] == 450.0 and products["P002"]["stock"] == 30)
+    # options given at payment time do not change the saved price
+    products, state, pending = reserve_mice("S3")
+    paid = process_order(make_order([("P002", 20)], order_id="S3"), products, state,
+                         apply_discount=False, include_shipping=False, shipping_fee=999)
+    check(results, "options at payment time do not change the saved price",
+          paid["status"] == "paid" and paid["discount"] == 50.0 and paid["total"] == 450.0)
+    # submitting the same pending order again keeps the saved price
+    products, state, pending = reserve_mice("S4")
+    products["P002"]["price"] = 60_000_000
+    again = process_order(make_order([("P002", 20)], status="pending", order_id="S4"), products, state)
+    check(results, "pending resubmission after a price change keeps the saved total",
+          again["status"] == "pending" and again["total"] == 450.0 and "S4" in state["reservations"])
+    # the reserved stock must STILL be fulfillable
+    products, state, pending = reserve_mice("S5")
+    products["P002"]["price"] = 60_000_000
+    products["P002"]["stock"] = 5
+    paid = process_order(make_order([("P002", 20)], order_id="S5"), products, state)
+    check(results, "confirmation still checks stock (stock fell below the reserved 20)",
+          paid["status"] == "rejected" and products["P002"]["stock"] == 5 and "S5" in state["reservations"])
+    products["P002"]["stock"] = 50
+    paid = process_order(make_order([("P002", 20)], order_id="S5"), products, state)
+    check(results, "after restocking, the same reservation can be confirmed",
+          paid["status"] == "paid" and paid["total"] == 450.0 and products["P002"]["stock"] == 30)
+    products, state, pending = reserve_mice("S6")
+    del products["P002"]
+    stock_before = stock_of(products)
+    paid = process_order(make_order([("P002", 20)], order_id="S6"), products, state)
+    check(results, "confirmation is rejected if the product was removed from the catalog",
+          paid["status"] == "rejected" and stock_of(products) == stock_before)
+    # the saved price does NOT bypass the other rules
+    products, state = get_starter_products(), create_order_state()
+    state["reservation_minutes"] = -1
+    process_order(make_order([("P002", 20)], status="pending", order_id="S7"), products, state)
+    products["P002"]["price"] = 60_000_000
+    paid = process_order(make_order([("P002", 20)], order_id="S7"), products, state)
+    check(results, "saved price does not revive an expired reservation",
+          paid["status"] == "rejected" and products["P002"]["stock"] == 50)
+    products, state, pending = reserve_mice("S8")
+    products["P002"]["price"] = 10**400
+    paid = process_order(make_order([("P002", 19)], order_id="S8"), products, state)
+    check(results, "saved price does not allow different items",
+          paid["status"] == "rejected" and products["P002"]["stock"] == 50 and "S8" in state["reservations"])
+    products, state, pending = reserve_mice("S9")
+    products["P002"]["price"] = 10**400
+    other = process_order(make_order([("P002", 1)], order_id="S10"), products, state)
+    paid = process_order(make_order([("P002", 20)], order_id="S9"), products, state)
+    check(results, "a NEW order is still rejected for a bad catalog price", other["status"] == "rejected")
+    check(results, "...while the reserved order is confirmed at its saved price",
+          paid["status"] == "paid" and paid["total"] == 450.0)
+
+    # ================= PROBLEM 2: DISCOUNTS ROUND HALF A CENT UP =================
+    # (subtotal, expected discount). Each of the first group is an exact half cent.
+    for subtotal, expected in [(200.10, 10.01), (200.50, 10.03), (201.10, 10.06), (205.30, 10.27),
+                               (500.05, 50.01), (1000.10, 150.02), (1000.30, 150.05), (1000.50, 150.08),
+                               (999.99, 100.0), (499.99, 25.0),
+                               (200.00, 10.0), (500.50, 50.05), (199.99, 0.0), (0.0, 0.0)]:
+        check(results, "discount on " + str(subtotal) + " is " + str(expected),
+              calculate_discount(subtotal) == expected)
+    # end to end: 201.10 -> discount 10.06, shipping 20, total 211.04
+    products = get_starter_products()
+    products["P002"]["price"] = 201.10
+    result = process_order(make_order([("P002", 1)]), products)
+    check(results, "order with a half-cent discount (201.10): discount 10.06, total 211.04",
+          result["status"] == "paid" and result["discount"] == 10.06 and result["shipping"] == 20.0
+          and result["total"] == 211.04)
+    products = get_starter_products()
+    products["P002"]["price"] = 1000.10
+    result = process_order(make_order([("P002", 1)]), products)
+    check(results, "order with a half-cent discount (1000.10): discount 150.02, total 850.08",
+          result["status"] == "paid" and result["discount"] == 150.02 and result["shipping"] == 0.0
+          and result["total"] == 850.08)
+    # every cent from 0.00 to 1500.00, compared with a separate whole-number calculation
+    all_correct = True
+    for cents in range(0, 150001):
+        if cents >= 100000:
+            percentage = 15
+        elif cents >= 50000:
+            percentage = 10
+        elif cents >= 20000:
+            percentage = 5
+        else:
+            percentage = 0
+        if calculate_discount(cents / 100) != ((cents * percentage + 50) // 100) / 100:
+            all_correct = False
+            break
+    check(results, "every subtotal from 0.00 to 1500.00 rounds half up to the cent", all_correct)
+    # ================= SENIOR REVIEW 1: NO HIDDEN STATE, DATA STORED IN THE RESULT =================
+    check(results, "no hidden global state in the module",
+          not hasattr(Ecommerce, "_RESULT_DETAILS") and not hasattr(Ecommerce, "_ORDER_STATES"))
+    products = get_starter_products()
+    result = process_order(make_order([("P002", 1)]), products)
+    copied = dict(result)                      # an identical copy of the result
+    del products["P002"]                       # the product leaves the catalog
+    check(results, "result keeps its own product details", result["product_details"]["P002"]["name"] == "Mouse")
+    check(results, "original and copy report the same name after the product is removed",
+          generate_sales_report([result], products)["best_products"] == ["Mouse"]
+          and generate_sales_report([copied], products)["best_products"] == ["Mouse"])
+    products = get_starter_products()
+    state_a, state_b = create_order_state(), create_order_state()
+    process_order(make_order([("P001", 10)], status="pending", order_id="IND1"), products, state_a)
+    check(results, "order states are independent",
+          get_available_stock("P001", products, state_a) == 0
+          and get_available_stock("P001", products, state_b) == 10)
     # ---- show the results
     for name, passed in results:
         print("PASS" if passed else "FAIL", "-", name)
     failed = [name for name, passed in results if not passed]
     print("\n" + str(len(results) - len(failed)) + " of " + str(len(results)) + " tests passed")
     if failed:
-        raise SystemExit(1)
+            raise SystemExit(1)
 
 if __name__=='__main__':
     run_tests()
