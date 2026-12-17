@@ -1,5 +1,5 @@
 # E-COMMERCE ORDER PROCESSING SYSTEM
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 DEFAULT_CURRENCY = "$"
 CENT = Decimal("0.01")
@@ -271,7 +271,7 @@ def validate_order(order, products,check_price=True):
 
     for product_id, quantity in requested_quantities.items():
 
-        problem = check_product(products[product_id], check_price=False)
+        problem = check_product(products[product_id], check_price)
 
         if problem:
             return False, problem + " for " + product_id
@@ -392,7 +392,7 @@ def calculate_order_amounts(
     return subtotal, discount, shipping, total
 
 def expire_reservations(order_state):
-    current_time = datetime.now()
+    current_time = datetime.now(timezone.utc)
 
     reservations = order_state["reservations"]
 
@@ -753,9 +753,9 @@ def process_order(order, products, order_state=None, **options):
 
 
         if existing is None:
-            current_time = datetime.now()
+            current_time = datetime.now(timezone.utc)
             expires_at = (
-            datetime.now()
+            datetime.now(timezone.utc)
             + timedelta(minutes=order_state["reservation_minutes"])
         )
             reservations[normalized_id] = {

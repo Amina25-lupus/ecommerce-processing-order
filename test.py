@@ -1,7 +1,7 @@
 import Ecommerce
 from Ecommerce import (get_starter_orders, get_starter_products,create_order_state,
                           generate_sales_report, process_order, cancel_order, confirm_order,
-                          expire_reservations, get_available_stock,calculate_discount)
+                          expire_reservations, get_available_stock,calculate_discount,validate_order,check_product)
 
 def make_order(items, customer="Ali", status="paid", order_id="T1"):
     """items is a list of (product_id, quantity) pairs."""
@@ -374,6 +374,26 @@ def run_tests():
     check(results, "order states are independent",
           get_available_stock("P001", products, state_a) == 0
           and get_available_stock("P001", products, state_b) == 10)
+    order = make_order([("P002", 1)])
+    bad_price = products_with("P002", "price", 10**400)
+    ok, message = validate_order(order, bad_price)
+    check(results, "validate_order rejects an invalid price by default",
+          ok is False and "Invalid product price" in message)
+    ok, message = validate_order(order, bad_price, check_price=True)
+    check(results, "check_price=True rejects an invalid price",
+          ok is False and "Invalid product price" in message)
+    ok, message = validate_order(order, bad_price, check_price=False)
+    check(results, "check_price=False skips only the price check", ok is True and message == "")
+    ok, message = validate_order(order, products_with("P002", "name", ""), check_price=False)
+    check(results, "check_price=False still rejects a bad product name", ok is False and "name" in message)
+    ok, message = validate_order(order, products_with("P002", "stock", 0), check_price=False)
+    check(results, "check_price=False still checks stock", ok is False and "stock" in message)
+    ok, message = validate_order(make_order([("P999", 1)]), bad_price, check_price=False)
+    check(results, "check_price=False still rejects an unknown product", ok is False and "Unknown product" in message)
+    check(results, "check_product: invalid price found by default",
+          check_product(bad_price["P002"]) == "Invalid product price")
+    check(results, "check_product: price check can be switched off",
+          check_product(bad_price["P002"], check_price=False) == "")
     # ---- show the results
     for name, passed in results:
         print("PASS" if passed else "FAIL", "-", name)

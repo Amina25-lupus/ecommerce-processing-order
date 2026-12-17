@@ -131,6 +131,7 @@ A misspelled option is rejected with an "Unknown options" reason instead of bein
 - **Ties:** the report lists every tied product or customer instead of picking one.
 - **Low stock:** a product is low when its stock is **at or below** the limit (default `5`). Pass `low_stock_limit` to the report to change it.
 - **Money** is stored as numbers rounded to 2 decimal places.
+- **In-memory only:** inventory, reservations, processed IDs and expiry records live in memory and are lost when the program exits. A real system would store them in a database.
 
 ## Python features used
 
