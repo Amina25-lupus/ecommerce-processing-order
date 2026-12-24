@@ -25,7 +25,7 @@ This processes the three starter orders and prints the order results and the sal
 python test.py
 ```
 
-Each test prints `PASS` or `FAIL`, followed by a total such as `131 of 131 tests passed`.
+Each test prints `PASS` or `FAIL`, followed by a total such as `152 of 152 tests passed`.
 If any test fails, the script exits with code `1`, so automated checks treat the run as failed. If all pass, the exit code is `0`.
 
 ## What it does
@@ -77,7 +77,9 @@ If any test fails, the script exits with code `1`, so automated checks treat the
 
 ```python
 order_state = create_order_state()
-process_order(order, products, order_state, apply_discount=False, include_shipping=False)
+process_order(
+    order, products, order_state, apply_discount=False, include_shipping=False
+)
 ```
 
 | Option | Default | Meaning |
