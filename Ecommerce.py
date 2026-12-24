@@ -1,12 +1,11 @@
 # E-COMMERCE ORDER PROCESSING SYSTEM
-from datetime import datetime, timedelta, timezone
-from decimal import Decimal, ROUND_HALF_UP
+from datetime import UTC, datetime, timedelta
+from decimal import ROUND_HALF_UP, Decimal
+
 DEFAULT_CURRENCY = "$"
 CENT = Decimal("0.01")
 MAX_AMOUNT = 1_000_000_000
 
-
-"""pending orders reserve stock for 15 minutes, that cancel or expiry releases it, and that expired or cancelled IDs can't be reused."""
 
 def create_order_state():
     return {
@@ -18,49 +17,28 @@ def create_order_state():
     }
 
 
-def cancel_order(order_id, order_state):
-
-    expire_reservations(order_state)
-
-    reservations = order_state["reservations"]
-
-    if order_id not in reservations:
-        return False
-
-    del reservations[order_id]
-
-    order_state.setdefault("cancelled", set()).add(order_id)
-
-    return True
 # 1. STARTER DATA
 def get_starter_products():
-    """Return a fresh product dictionary."""
-
     return {
         "P001": {
             "name": "Laptop",
             "price": 1200,
             "category": "Electronics",
-            "stock": 10
+            "stock": 10,
         },
-        "P002": {
-            "name": "Mouse",
-            "price": 25,
-            "category": "Accessories",
-            "stock": 50
-        },
+        "P002": {"name": "Mouse", "price": 25, "category": "Accessories", "stock": 50},
         "P003": {
             "name": "Keyboard",
             "price": 75,
             "category": "Accessories",
-            "stock": 20
+            "stock": 20,
         },
         "P004": {
             "name": "Monitor",
             "price": 300,
             "category": "Electronics",
-            "stock": 15
-        }
+            "stock": 15,
+        },
     }
 
 
@@ -72,30 +50,30 @@ def get_starter_orders():
             "customer": "Ali",
             "items": [
                 {"product_id": "P001", "quantity": 1},
-                {"product_id": "P002", "quantity": 2}
+                {"product_id": "P002", "quantity": 2},
             ],
-            "payment_status": "paid"
+            "payment_status": "paid",
         },
         {
             "order_id": "ORD002",
             "customer": "Ahmed",
             "items": [
                 {"product_id": "P003", "quantity": 2},
-                {"product_id": "P004", "quantity": 1}
+                {"product_id": "P004", "quantity": 1},
             ],
-            "payment_status": "paid"
+            "payment_status": "paid",
         },
         {
             "order_id": "ORD003",
             "customer": "Ali",
-            "items": [
-                {"product_id": "P002", "quantity": 5}
-            ],
-            "payment_status": "pending"
-        }
+            "items": [{"product_id": "P002", "quantity": 5}],
+            "payment_status": "pending",
+        },
     ]
 
+
 # 2. HELPER FUNCTIONS
+
 
 def to_decimal(value):
     return Decimal(str(value))
@@ -106,10 +84,11 @@ def round_cents(amount):
 
 
 def add_amounts(*amounts):
-    total = Decimal("0")
+    total = Decimal(0)
     for amount in amounts:
         total += to_decimal(amount)
     return total
+
 
 def money_sum(*amounts):
     return float(round_cents(add_amounts(*amounts)))
@@ -119,21 +98,11 @@ def calculate_total(subtotal, *adjustments):
     return money_sum(subtotal, *adjustments)
 
 
-def clean_text(value):
-    
-
-    if isinstance(value, str) and value.strip():
-        return value.strip()
-
-    return "UNKNOWN"
-
-
 def merge_items(order):
 
     requested_items = {}
 
     for item in order["items"]:
-
         product_id = item["product_id"]
 
         requested_items[product_id] = (
@@ -142,7 +111,9 @@ def merge_items(order):
 
     return requested_items
 
+
 # 3. VALIDATION
+
 
 def is_valid_amount(value):
 
@@ -164,8 +135,7 @@ def is_valid_amount(value):
         return False
 
 
-def check_product(product , check_price=True):
-    """Return "" if the product record is fine, otherwise the problem."""
+def check_product(product, check_price=True):
 
     if not isinstance(product, dict):
         return "Invalid product data"
@@ -181,27 +151,18 @@ def check_product(product , check_price=True):
 
     stock = product.get("stock")
 
-    if (
-        isinstance(stock, bool)
-        or not isinstance(stock, int)
-        or stock < 0
-    ):
+    if isinstance(stock, bool) or not isinstance(stock, int) or stock < 0:
         return "Invalid product stock"
 
     return ""
 
 
 def is_valid_stock_limit(value):
-    """Check whether the low-stock limit is a non-negative integer."""
 
-    return (
-        isinstance(value, int)
-        and not isinstance(value, bool)
-        and value >= 0
-    )
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
-def validate_order(order, products,check_price=True):
+def validate_order(order, products, check_price=True):
 
     if not isinstance(order, dict):
         return False, "Invalid order format"
@@ -209,13 +170,7 @@ def validate_order(order, products,check_price=True):
     if not isinstance(products, dict) or not products:
         return False, "No products available"
 
-    # Required order fields
-    required_fields = {
-        "order_id",
-        "customer",
-        "items",
-        "payment_status"
-    }
+    required_fields = {"order_id", "customer", "items", "payment_status"}
 
     missing = required_fields - set(order)
 
@@ -242,7 +197,6 @@ def validate_order(order, products,check_price=True):
     requested_quantities = {}
 
     for item in items:
-
         if not isinstance(item, dict):
             return False, "Invalid item format"
 
@@ -270,7 +224,6 @@ def validate_order(order, products,check_price=True):
         )
 
     for product_id, quantity in requested_quantities.items():
-
         problem = check_product(products[product_id], check_price)
 
         if problem:
@@ -281,20 +234,19 @@ def validate_order(order, products,check_price=True):
 
     return True, ""
 
+
 # 4. CALCULATIONS
 def calculate_subtotal(order, products):
 
-    subtotal = Decimal("0")
+    subtotal = Decimal(0)
 
     for item in order["items"]:
-
         price = products[item["product_id"]]["price"]
         quantity = item["quantity"]
 
         if not is_valid_amount(price):
             raise ValueError("Invalid product price")
 
-        # Decimal gives exact cents: 0.10 * 3 is 0.30, not 0.30000000000000004
         line_total = to_decimal(price) * quantity
 
         if line_total > MAX_AMOUNT:
@@ -331,10 +283,7 @@ def calculate_discount(subtotal):
 
 
 def calculate_shipping(
-    subtotal,
-    include_shipping=True,
-    free_shipping_threshold=500,
-    shipping_fee=20
+    subtotal, include_shipping=True, free_shipping_threshold=500, shipping_fee=20
 ):
 
     if not is_valid_amount(subtotal):
@@ -354,52 +303,15 @@ def calculate_shipping(
 
     return float(round_cents(to_decimal(shipping_fee)))
 
-def calculate_order_amounts(
-    order,
-    products,
-    apply_discount,
-    include_shipping,
-    free_shipping_threshold,
-    shipping_fee
-):
-    
-
-    subtotal = calculate_subtotal(order, products)
-
-    if not is_valid_amount(subtotal):
-        raise ValueError("Invalid calculated subtotal")
-
-    discount = calculate_discount(subtotal) if apply_discount else 0.0
-
-    if not is_valid_amount(discount):
-        raise ValueError("Invalid calculated discount")
-
-    shipping = calculate_shipping(
-        subtotal,
-        include_shipping,
-        free_shipping_threshold,
-        shipping_fee
-    )
-
-    if not is_valid_amount(shipping):
-        raise ValueError("Invalid calculated shipping")
-
-    total = calculate_total(subtotal, -discount, shipping)
-
-    if not is_valid_amount(total):
-        raise ValueError("Invalid calculated total")
-
-    return subtotal, discount, shipping, total
 
 def expire_reservations(order_state):
-    current_time = datetime.now(timezone.utc)
+    current_time = datetime.now(UTC)
 
     reservations = order_state["reservations"]
 
     expired_orders = []
 
     for order_id, reservation in reservations.items():
-
         if current_time >= reservation["expires_at"]:
             expired_orders.append(order_id)
 
@@ -409,15 +321,30 @@ def expire_reservations(order_state):
 
     return expired_orders
 
+
+def cancel_order(order_id, order_state):
+
+    expire_reservations(order_state)
+
+    reservations = order_state["reservations"]
+
+    if order_id not in reservations:
+        return False
+
+    del reservations[order_id]
+
+    order_state.setdefault("cancelled", set()).add(order_id)
+
+    return True
+
+
 def confirm_order(order_id, products, order_state, processed_order_ids=None):
 
-    # First, remove expired reservations.
     expire_reservations(order_state)
 
     reservations = order_state["reservations"]
     processed = order_state["processed"]
 
-    # Check whether this order was already processed.
     if order_id in processed:
         return False
 
@@ -425,31 +352,24 @@ def confirm_order(order_id, products, order_state, processed_order_ids=None):
         if order_id in processed_order_ids:
             return False
 
-    # Check whether an active reservation exists.
     if order_id not in reservations:
         return False
 
     reservation = reservations[order_id]
     reserved_items = reservation["items"]
 
-    # Verify that the products still exist and stock is sufficient.
     for product_id, quantity in reserved_items.items():
-
         if product_id not in products:
             return False
 
         if quantity > products[product_id]["stock"]:
             return False
 
-    # Deduct actual stock.
     for product_id, quantity in reserved_items.items():
-
         products[product_id]["stock"] -= quantity
 
-    # Remove the reservation.
     del reservations[order_id]
 
-    # Mark the order as processed.
     processed.add(order_id)
 
     if processed_order_ids is not None:
@@ -457,22 +377,20 @@ def confirm_order(order_id, products, order_state, processed_order_ids=None):
 
     return True
 
+
 def get_reserved_stock(order_state, exclude_order_id=None):
 
     reserved_stock = {}
 
     for order_id, reservation in order_state["reservations"].items():
-
         if order_id == exclude_order_id:
             continue
 
         for product_id, quantity in reservation["items"].items():
-
-            reserved_stock[product_id] = (
-                reserved_stock.get(product_id, 0) + quantity
-            )
+            reserved_stock[product_id] = reserved_stock.get(product_id, 0) + quantity
 
     return reserved_stock
+
 
 def get_available_stock(product_id, products, order_state):
 
@@ -486,6 +404,25 @@ def get_available_stock(product_id, products, order_state):
 
     return actual_stock - reserved_quantity
 
+
+def customer_key(name):
+    return name.strip().casefold()
+
+
+def release_removed_products(order_state, products):
+    reservations = order_state["reservations"]
+
+    removed = [
+        order_id
+        for order_id, reservation in reservations.items()
+        if any(pid not in products for pid in reservation["items"])
+    ]
+
+    for order_id in removed:
+        del reservations[order_id]
+        order_state.setdefault("expired", set()).add(order_id)
+
+
 # 5. PROCESS ONE ORDER
 def process_order(order, products, order_state=None, **options):
 
@@ -495,10 +432,7 @@ def process_order(order, products, order_state=None, **options):
     if order_state is None:
         order_state = create_order_state()
 
-
-    free_shipping_threshold = options.get(
-        "free_shipping_threshold", 500
-    )
+    free_shipping_threshold = options.get("free_shipping_threshold", 500)
 
     shipping_fee = options.get("shipping_fee", 20)
 
@@ -507,7 +441,7 @@ def process_order(order, products, order_state=None, **options):
         "include_shipping",
         "free_shipping_threshold",
         "shipping_fee",
-        "processed_order_ids"
+        "processed_order_ids",
     }
 
     unknown_options = set(options) - allowed_options
@@ -523,7 +457,7 @@ def process_order(order, products, order_state=None, **options):
         "shipping": 0.0,
         "total": 0.0,
         "product_details": {},
-        "customer_valid" : False
+        "customer_valid": False,
     }
 
     if not isinstance(order, dict):
@@ -533,16 +467,11 @@ def process_order(order, products, order_state=None, **options):
     order_id = order.get("order_id")
     customer = order.get("customer")
 
-    valid_order_id = (
-        isinstance(order_id, str) and bool(order_id.strip())
-    )
-    
-    valid_customer = (
-        isinstance(customer, str) and bool(customer.strip())
-    )
+    valid_order_id = isinstance(order_id, str) and bool(order_id.strip())
 
-    result['customer_valid'] = valid_customer
+    valid_customer = isinstance(customer, str) and bool(customer.strip())
 
+    result["customer_valid"] = valid_customer
 
     if valid_order_id:
         result["order_id"] = order_id.strip()
@@ -551,9 +480,7 @@ def process_order(order, products, order_state=None, **options):
         result["customer"] = customer.strip()
 
     if unknown_options:
-        result["reason"] = (
-            "Unknown options: " + ", ".join(sorted(unknown_options))
-        )
+        result["reason"] = "Unknown options: " + ", ".join(sorted(unknown_options))
         return result
 
     if not isinstance(apply_discount, bool):
@@ -575,7 +502,6 @@ def process_order(order, products, order_state=None, **options):
     processed_order_ids = options.get("processed_order_ids")
 
     if processed_order_ids is not None:
-
         if not isinstance(processed_order_ids, set):
             result["reason"] = "processed_order_ids must be a set"
             return result
@@ -584,46 +510,35 @@ def process_order(order, products, order_state=None, **options):
         result["reason"] = "No products available"
         return result
 
-
-
     if (
-    not isinstance(order_state, dict)
-    or not isinstance(order_state.get("processed"), set)
-    or not isinstance(order_state.get("reservations"), dict)
-):
+        not isinstance(order_state, dict)
+        or not isinstance(order_state.get("processed"), set)
+        or not isinstance(order_state.get("reservations"), dict)
+    ):
         result["reason"] = "Invalid order state"
         return result
 
     processed = order_state["processed"]
     reservations = order_state["reservations"]
     expire_reservations(order_state)
+    release_removed_products(order_state, products)
     normalized_id = result["order_id"]
 
     external_ids = set()
 
     if processed_order_ids is not None:
-
         external_ids = {
-            value.strip()
-            for value in processed_order_ids
-            if isinstance(value, str)
+            value.strip() for value in processed_order_ids if isinstance(value, str)
         }
 
     if normalized_id in processed or normalized_id in external_ids:
-
         result["reason"] = "Order has already been processed"
         return result
 
     existing = reservations.get(normalized_id)
-    locked = (
-        existing is not None
-        and "pricing" in existing
-    )
+    locked = existing is not None and "pricing" in existing
 
-    is_valid, message = validate_order(
-        order, products, check_price=not locked
-    )
-
+    is_valid, message = validate_order(order, products, check_price=not locked)
 
     if not is_valid:
         result["reason"] = message
@@ -636,36 +551,28 @@ def process_order(order, products, order_state=None, **options):
     if normalized_id in order_state.get("cancelled", set()):
         result["reason"] = "Order was cancelled"
         return result
-    
+
+    if existing is not None and existing["customer"] != customer_key(order["customer"]):
+        result["reason"] = "Order belongs to a different customer"
+        return result
     requested_items = merge_items(order)
 
-    # existing = reservations.get(normalized_id)
-    if (existing is not None
-        and existing["items"] != requested_items):
+    if existing is not None and existing["items"] != requested_items:
         result["reason"] = "Order items differ from the reserved items"
         return result
-     
-    reserved_stock = get_reserved_stock(
-    order_state,
-    exclude_order_id=normalized_id
-)
+
+    reserved_stock = get_reserved_stock(order_state, exclude_order_id=normalized_id)
 
     for product_id, quantity in requested_items.items():
-
-        available_stock = (
-            products[product_id]["stock"]
-            - reserved_stock.get(product_id, 0)
+        available_stock = products[product_id]["stock"] - reserved_stock.get(
+            product_id, 0
         )
 
         if quantity > available_stock:
-
-            result["reason"] = (
-                "Insufficient stock for " + product_id
-            )
+            result["reason"] = "Insufficient stock for " + product_id
             return result
 
     if locked:
-        # Use the amounts saved when the order was first reserved.
         saved = existing["pricing"]
         subtotal = saved["subtotal"]
         discount = saved["discount"]
@@ -673,37 +580,25 @@ def process_order(order, products, order_state=None, **options):
         total = saved["total"]
 
     else:
-        
         try:
             subtotal = calculate_subtotal(order, products)
 
             if not is_valid_amount(subtotal):
                 raise ValueError("Invalid calculated subtotal")
 
-            discount = (
-            calculate_discount(subtotal)
-            if apply_discount
-            else 0.0
-    )
+            discount = calculate_discount(subtotal) if apply_discount else 0.0
 
             if not is_valid_amount(discount):
                 raise ValueError("Invalid calculated discount")
 
             shipping = calculate_shipping(
-            subtotal,
-            include_shipping,
-            free_shipping_threshold,
-            shipping_fee
-    )
+                subtotal, include_shipping, free_shipping_threshold, shipping_fee
+            )
 
             if not is_valid_amount(shipping):
                 raise ValueError("Invalid calculated shipping")
 
-            total = calculate_total(
-            subtotal,
-            -discount,
-            shipping
-    )
+            total = calculate_total(subtotal, -discount, shipping)
 
             if not is_valid_amount(total):
                 raise ValueError("Invalid calculated total")
@@ -712,12 +607,7 @@ def process_order(order, products, order_state=None, **options):
             result["reason"] = "Invalid or oversized monetary amount"
             return result
 
-    
-
-        if not all(
-            is_valid_amount(amount)
-            for amount in (discount, shipping, total)
-    ):
+        if not all(is_valid_amount(amount) for amount in (discount, shipping, total)):
             result["reason"] = "Invalid calculated amount"
             return result
 
@@ -731,36 +621,28 @@ def process_order(order, products, order_state=None, **options):
     result["items"] = requested_items
 
     result["product_details"] = {
-    pid: {"name": products[pid]["name"], "category": products[pid]["category"]}
-    for pid in requested_items
-}
+        pid: {"name": products[pid]["name"], "category": products[pid]["category"]}
+        for pid in requested_items
+    }
     if existing is not None and "product_details" in existing:
         result["product_details"] = existing["product_details"]
-        
+
     result["subtotal"] = float(round_cents(to_decimal(subtotal)))
     result["discount"] = float(round_cents(to_decimal(discount)))
     result["shipping"] = float(round_cents(to_decimal(shipping)))
     result["total"] = float(round_cents(to_decimal(total)))
 
-    product_details = result.get("product_details", {})
-   
-
-    
     if order["payment_status"] == "pending":
-
         result["status"] = "pending"
         result["reason"] = "Payment is pending"
 
-
         if existing is None:
-            current_time = datetime.now(timezone.utc)
-            expires_at = (
-            datetime.now(timezone.utc)
-            + timedelta(minutes=order_state["reservation_minutes"])
-        )
+            current_time = datetime.now(UTC)
+
             reservations[normalized_id] = {
+                "customer": customer_key(order["customer"]),
                 "items": requested_items.copy(),
-                 "product_details": {
+                "product_details": {
                     pid: dict(details)
                     for pid, details in result["product_details"].items()
                 },
@@ -768,41 +650,27 @@ def process_order(order, products, order_state=None, **options):
                     "subtotal": float(round_cents(to_decimal(subtotal))),
                     "discount": float(round_cents(to_decimal(discount))),
                     "shipping": float(round_cents(to_decimal(shipping))),
-                    "total": float(round_cents(to_decimal(total)))
+                    "total": float(round_cents(to_decimal(total))),
                 },
                 "created_at": current_time,
-                "expires_at": current_time + timedelta(
-                    minutes=order_state["reservation_minutes"]
-                )
+                "expires_at": current_time
+                + timedelta(minutes=order_state["reservation_minutes"]),
             }
 
-        else:
-            expires_at = existing["expires_at"]
-
-
-        
-        return result  
-
+        return result
 
     if order["payment_status"] == "paid":
-
         if normalized_id in reservations:
-
             confirmed = confirm_order(
-            normalized_id,
-            products,
-            order_state,
-            processed_order_ids
-        )
+                normalized_id, products, order_state, processed_order_ids
+            )
 
             if not confirmed:
                 result["reason"] = "Reservation expired or could not be confirmed"
                 return result
 
         else:
-
             for product_id, quantity in requested_items.items():
-
                 products[product_id]["stock"] -= quantity
 
             processed.add(normalized_id)
@@ -815,79 +683,60 @@ def process_order(order, products, order_state=None, **options):
 
     return result
 
+
 # 6. FILTER ORDERS
 def filter_by_status(processed_orders, status):
 
-    return [
-        order
-        for order in processed_orders
-        if order["status"] == status
-    ]
+    return [order for order in processed_orders if order["status"] == status]
 
 
 # 7. CUSTOMER REPORT
 def generate_customer_report(processed_orders):
 
     spending = {}
+    names = {}
 
     for order in processed_orders:
-
-        if order["status"] != "paid":
-            continue
-
-        customer = order["customer"]
-
-        spending[customer] =money_sum(spending.get(customer, 0), order["total"])
-
-    ranking = sorted(
-        spending.items(),
-        key=lambda customer: customer[1],
-        reverse=True
-    )
-
-    unique_customers = set()
-
-    for order in processed_orders:
-
         if order["status"] == "rejected":
             continue
 
-        
+        if not order.get("customer_valid", order["customer"] is not None):
+            continue
 
-        if order.get("customer_valid",order['customer'] is not None):
-            unique_customers.add(order["customer"])
+        key = customer_key(order["customer"])
+        names.setdefault(key, order["customer"])
 
-    unique_customers = sorted(unique_customers)
+        if order["status"] == "paid":
+            spending[key] = money_sum(spending.get(key, 0), order["total"])
+
+    ranking = sorted(
+        [(names[key], amount) for key, amount in spending.items()],
+        key=lambda customer: customer[1],
+        reverse=True,
+    )
 
     top_customers = []
 
     if ranking:
-
         highest_spending = ranking[0][1]
 
         top_customers = [
-            customer
-            for customer, amount in ranking
-            if amount == highest_spending
+            customer for customer, amount in ranking if amount == highest_spending
         ]
 
     return {
-        "spending": spending,
+        "spending": {name: amount for name, amount in ranking},
         "ranking": ranking,
         "top_customers": top_customers,
-        "unique_customers": unique_customers
+        "unique_customers": sorted(names.values()),
     }
+
+
 # 8. PRODUCT REPORT
-def generate_product_report(
-    processed_orders,
-    products,
-    low_stock_limit=5
-):
+def generate_product_report(processed_orders, products, low_stock_limit=5):
 
     if not is_valid_stock_limit(low_stock_limit):
-        raise ValueError(
-            "low_stock_limit must be a non-negative integer"
-        )
+        raise ValueError("low_stock_limit must be a non-negative integer")
 
     units_sold = {}
     product_details = {}
@@ -895,48 +744,33 @@ def generate_product_report(
     paid_orders = filter_by_status(processed_orders, "paid")
 
     for order in paid_orders:
-
-        
-        snapshots = order.get('product_details',{})
+        snapshots = order.get("product_details", {})
 
         for product_id, quantity in order["items"].items():
+            units_sold[product_id] = units_sold.get(product_id, 0) + quantity
 
-            units_sold[product_id] = (
-                units_sold.get(product_id, 0) + quantity
-            )
-
-            # Prefer the saved product information
             if product_id in snapshots:
                 product_details[product_id] = snapshots[product_id]
 
             elif product_id in products:
-
                 product_details[product_id] = {
-                    "name": products[product_id].get(
-                        "name", "Unknown product"
-                    ),
+                    "name": products[product_id].get("name", "Unknown product"),
                     "category": products[product_id].get(
                         "category", "Unknown category"
-                    )
+                    ),
                 }
 
             else:
-
                 product_details[product_id] = {
                     "name": "Unknown product",
-                    "category": "Unknown category"
+                    "category": "Unknown category",
                 }
 
-    ranking = sorted(
-        units_sold.items(),
-        key=lambda product: product[1],
-        reverse=True
-    )
+    ranking = sorted(units_sold.items(), key=lambda product: product[1], reverse=True)
 
     best_products = []
 
     if ranking:
-
         highest_quantity = ranking[0][1]
 
         best_products = [
@@ -948,13 +782,11 @@ def generate_product_report(
     category_map = {}
 
     for product_id in units_sold:
-
         category = product_details[product_id]["category"]
 
         normalized_category = category.strip().casefold()
 
         if normalized_category not in category_map:
-
             category_map[normalized_category] = category.strip()
 
     categories_sold = sorted(category_map.values())
@@ -963,10 +795,9 @@ def generate_product_report(
         [
             (product["name"], product["stock"])
             for product in products.values()
-            if check_product(product) == ""
-            and product["stock"] <= low_stock_limit
+            if check_product(product) == "" and product["stock"] <= low_stock_limit
         ],
-        key=lambda item: item[1]
+        key=lambda item: item[1],
     )
 
     return {
@@ -974,64 +805,82 @@ def generate_product_report(
         "ranking": ranking,
         "best_products": best_products,
         "categories_sold": categories_sold,
-        "low_stock": low_stock
+        "low_stock": low_stock,
     }
+
+
+def combine_results(processed_orders):
+    latest = {}
+    rejected = []
+
+    for result in processed_orders:
+        if result["status"] == "rejected":
+            rejected.append(result)
+            continue
+
+        previous = latest.get(result["order_id"])
+
+        if previous is not None and previous["status"] == "paid":
+            continue  # a paid order never goes back to pending
+
+        latest[result["order_id"]] = result
+
+    return list(latest.values()), rejected
+
 
 # 9. COMPLETE SALES REPORT
 def generate_sales_report(
-    processed_orders,
-    products,
-    low_stock_limit=5
+    processed_orders, products, low_stock_limit=5, order_state=None
 ):
 
-    paid_orders = filter_by_status(processed_orders, "paid")
-    pending_orders = filter_by_status(processed_orders, "pending")
-    rejected_orders = filter_by_status(processed_orders, "rejected")
+    orders, rejected_orders = combine_results(processed_orders)
+    paid_orders = filter_by_status(orders, "paid")
+    pending_orders = filter_by_status(orders, "pending")
+    cancelled_count = 0
+    expired_count = 0
 
-    customer_report = generate_customer_report(processed_orders)
+    if order_state is not None:
+        still_pending = []
 
-    product_report = generate_product_report(
-        processed_orders,
-        products,
-        low_stock_limit
-    )
+        for order in pending_orders:
+            if order["order_id"] in order_state.get("cancelled", set()):
+                cancelled_count += 1
+
+            elif order["order_id"] in order_state.get("expired", set()):
+                expired_count += 1
+
+            else:
+                still_pending.append(order)
+
+        pending_orders = still_pending
+
+    customer_report = generate_customer_report(orders)
+
+    product_report = generate_product_report(orders, products, low_stock_limit)
 
     return {
-        "total_orders": len(processed_orders),
-
+        "total_orders": len(orders) + len(rejected_orders),
         "paid_orders": len(paid_orders),
         "pending_orders": len(pending_orders),
+        "cancelled_orders": cancelled_count,
+        "expired_orders": expired_count,
         "rejected_orders": len(rejected_orders),
-
         "rejection_details": [
-            {
-                "order_id": order["order_id"],
-                "reason": order["reason"]
-            }
+            {"order_id": order["order_id"], "reason": order["reason"]}
             for order in rejected_orders
         ],
-
-        "revenue": money_sum(
-            *[order["total"] for order in paid_orders]
-        ),
-
-        "discount": money_sum(
-            *[order["discount"] for order in paid_orders]
-        ),
-
-        "shipping": money_sum(
-            *[order["shipping"] for order in paid_orders]
-        ),
-
+        "revenue": money_sum(*[order["total"] for order in paid_orders]),
+        "discount": money_sum(*[order["discount"] for order in paid_orders]),
+        "shipping": money_sum(*[order["shipping"] for order in paid_orders]),
         "customer_spending": customer_report["ranking"],
         "top_customers": customer_report["top_customers"],
         "unique_customers": customer_report["unique_customers"],
-
         "product_ranking": product_report["ranking"],
         "best_products": product_report["best_products"],
         "categories": product_report["categories_sold"],
-        "low_stock": product_report["low_stock"]
+        "low_stock": product_report["low_stock"],
     }
+
 
 # 10. MONEY FORMATTER
 def make_money_formatter(symbol=None):
@@ -1049,6 +898,8 @@ def make_money_formatter(symbol=None):
         return symbol + formatted_amount
 
     return format_money
+
+
 # 11. PRINT REPORT
 def print_report(report, money):
 
@@ -1066,7 +917,6 @@ def print_report(report, money):
     print("\nCustomer spending:")
 
     for customer, amount in report["customer_spending"]:
-
         print(customer, ":", money(amount))
 
     print("Top customer(s):", ", ".join(report["top_customers"]) or "none")
@@ -1080,28 +930,19 @@ def print_report(report, money):
     print("Categories:", ", ".join(report["categories"]) or "none")
 
     if report["low_stock"]:
-
         print("Low-stock products:")
 
         for name, stock in report["low_stock"]:
-
             print(" ", name, ":", stock, "left")
 
     else:
-
         print("Low-stock products: none")
 
     if report["rejection_details"]:
-
         print("\nRejected orders:")
 
         for rejection in report["rejection_details"]:
-
-            print(
-                rejection["order_id"],
-                ":",
-                rejection["reason"]
-            )
+            print(rejection["order_id"], ":", rejection["reason"])
 
 
 # 12. MAIN
@@ -1119,12 +960,8 @@ def main():
     print(" ORDER PROCESSING ")
 
     for order in orders:
-
         result = process_order(
-            order,
-            products,
-            order_state,
-            processed_order_ids=processed_order_ids
+            order, products, order_state, processed_order_ids=processed_order_ids
         )
 
         processed_orders.append(result)
@@ -1134,15 +971,12 @@ def main():
             "|",
             result["status"],
             "|",
-            money(result["total"]).replace(",", ""),
+            money(result["total"]),
             "|",
-            result["reason"]
-)
+            result["reason"],
+        )
 
-    report = generate_sales_report(
-        processed_orders,
-        products
-    )
+    report = generate_sales_report(processed_orders, products, order_state=order_state)
 
     print_report(report, money)
 
@@ -1155,10 +989,11 @@ def main():
         fresh_products,
         create_order_state(),
         apply_discount=False,
-        include_shipping=False
+        include_shipping=False,
     )
 
     print("Custom order total:", money(custom_result["total"]))
+
 
 if __name__ == "__main__":
     main()
