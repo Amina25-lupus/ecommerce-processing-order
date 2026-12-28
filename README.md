@@ -148,7 +148,7 @@ A misspelled option is rejected with an "Unknown options" reason instead of bein
 
 ```
  ORDER PROCESSING
-ORD001 | paid | $1062.50 | Order processed successfully
+ORD001 | paid | $1,062.50 | Order processed successfully
 ORD002 | paid | $447.50 | Order processed successfully
 ORD003 | pending | $145.00 | Payment is pending
 
@@ -168,8 +168,15 @@ Ahmed : $447.50
 Top customer(s): Ali
 
 Best-selling products: Mouse, Keyboard
-Product ranking: [('P002', 2), ('P003', 2), ('P001', 1), ('P004', 1)]
+Product ranking:
+  Mouse (P002): 2 units
+  Keyboard (P003): 2 units
+  Laptop (P001): 1 unit
+  Monitor (P004): 1 unit
 Unique customers: Ahmed, Ali
 Categories: Accessories, Electronics
 Low-stock products: none
+
+CUSTOM CONFIGURATION 
+Custom order total: $1,250.00
 ```
