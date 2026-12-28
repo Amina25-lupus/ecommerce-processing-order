@@ -1,6 +1,7 @@
 # E-COMMERCE ORDER PROCESSING SYSTEM
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
+import math
 
 DEFAULT_CURRENCY = "$"
 CENT = Decimal("0.01")
@@ -126,7 +127,7 @@ def is_valid_amount(value):
     if value < 0 or value > MAX_AMOUNT:
         return False
 
-    if value != value or abs(value) == float("inf"):
+    if math.isnan(value) or math.isinf(value):
         return False
 
     try:
@@ -348,9 +349,8 @@ def confirm_order(order_id, products, order_state, processed_order_ids=None):
     if order_id in processed:
         return False
 
-    if processed_order_ids is not None:
-        if order_id in processed_order_ids:
-            return False
+    if processed_order_ids is not None and order_id in processed_order_ids:
+        return False
 
     if order_id not in reservations:
         return False
@@ -501,10 +501,9 @@ def process_order(order, products, order_state=None, **options):
 
     processed_order_ids = options.get("processed_order_ids")
 
-    if processed_order_ids is not None:
-        if not isinstance(processed_order_ids, set):
-            result["reason"] = "processed_order_ids must be a set"
-            return result
+    if processed_order_ids is not None and not isinstance(processed_order_ids, set):
+        result["reason"] = "processed_order_ids must be a set"
+        return result
 
     if not isinstance(products, dict) or not products:
         result["reason"] = "No products available"
@@ -768,6 +767,11 @@ def generate_product_report(processed_orders, products, low_stock_limit=5):
 
     ranking = sorted(units_sold.items(), key=lambda product: product[1], reverse=True)
 
+    named_ranking = [
+        (product_details[product_id]["name"], product_id, quantity)
+        for product_id, quantity in ranking
+    ]
+
     best_products = []
 
     if ranking:
@@ -806,6 +810,7 @@ def generate_product_report(processed_orders, products, low_stock_limit=5):
         "best_products": best_products,
         "categories_sold": categories_sold,
         "low_stock": low_stock,
+        "named_ranking": named_ranking,
     }
 
 
@@ -876,6 +881,7 @@ def generate_sales_report(
         "top_customers": customer_report["top_customers"],
         "unique_customers": customer_report["unique_customers"],
         "product_ranking": product_report["ranking"],
+        "product_ranking_named": product_report["named_ranking"],
         "best_products": product_report["best_products"],
         "categories": product_report["categories_sold"],
         "low_stock": product_report["low_stock"],
@@ -923,7 +929,11 @@ def print_report(report, money):
 
     print("\nBest-selling products:", ", ".join(report["best_products"]) or "none")
 
-    print("Product ranking:", report["product_ranking"])
+    print("Product ranking:")
+
+    for name, product_id, units in report["product_ranking_named"]:
+        label = "unit" if units == 1 else "units"
+        print(" ", name, "(" + product_id + "):", units, label)
 
     print("Unique customers:", ", ".join(report["unique_customers"]) or "none")
 
